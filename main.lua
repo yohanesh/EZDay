@@ -1,6 +1,7 @@
--- EZDay Hub v3 (UDim Fixed)
+-- EZDay Hub v4 (Pathfinding + Anti-Stuck + Enter Gym)
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local PathfindingService = game:GetService("PathfindingService")
 local TweenService = game:GetService("TweenService")
 local Lighting = game:GetService("Lighting")
 
@@ -27,14 +28,10 @@ local state = {
 	walking = false
 }
 
-local function addCorner(instance, pxOrScale, isScale)
+local function addCorner(instance, px)
 	pcall(function()
 		local c = Instance.new("UICorner")
-		if isScale then
-			c.CornerRadius = UDim.new(pxOrScale, 0)
-		else
-			c.CornerRadius = UDim.new(0, pxOrScale)
-		end
+		c.CornerRadius = UDim.new(0, px)
 		c.Parent = instance
 	end)
 end
@@ -72,61 +69,228 @@ local function applyAfkSaver(active)
 	end)
 end
 
+-- Cari target posisi & objek pemicu di sekitar Gym
+local function findGymTarget()
+	local char = LocalPlayer.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	if not root then
+		return nil
+	end
+
+	local bestData = nil
+	local bestDist = math.huge
+
+	for _, obj in ipairs(workspace:GetDescendants()) do
+		local n = string.lower(obj.Name)
+		if string.find(n, "gym") or string.find(n, "curl") or string.find(n, "lift") or string.find(n, "train") then
+			local pos = nil
+			local targetPart = nil
+			local prompt = nil
+			local clickDet = nil
+
+			if obj:IsA("BasePart") then
+				pos = obj.Position
+				targetPart = obj
+				prompt = obj:FindFirstChildWhichIsA("ProximityPrompt", true)
+				clickDet = obj:FindFirstChildWhichIsA("ClickDetector", true)
+			elseif obj:IsA("Model") then
+				targetPart = obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true)
+				if targetPart then
+					pos = targetPart.Position
+				end
+				prompt = obj:FindFirstChildWhichIsA("ProximityPrompt", true)
+				clickDet = obj:FindFirstChildWhichIsA("ClickDetector", true)
+			elseif obj:IsA("ProximityPrompt") or obj:IsA("ClickDetector") then
+				local p = obj.Parent
+				if p and p:IsA("BasePart") then
+					pos = p.Position
+					targetPart = p
+				elseif p and p:IsA("Model") then
+					targetPart = p.PrimaryPart or p:FindFirstChildWhichIsA("BasePart", true)
+					if targetPart then pos = targetPart.Position end
+				end
+				if obj:IsA("ProximityPrompt") then prompt = obj end
+				if obj:IsA("ClickDetector") then clickDet = obj end
+			end
+
+			if pos then
+				local dist = (pos - root.Position).Magnitude
+				if dist < bestDist and dist > 2 then
+					bestDist = dist
+					bestData = {
+						pos = pos,
+						part = targetPart,
+						prompt = prompt,
+						click = clickDet,
+						name = obj.Name
+					}
+				end
+			end
+		end
+	end
+
+	return bestData
+end
+
+-- Picu interaksi masuk mode Gym saat sudah sampai di dekatnya
+local function triggerEnterGym(targetData)
+	local char = LocalPlayer.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+
+	if targetData then
+		if targetData.prompt and targetData.prompt.Enabled then
+			pcall(function()
+				if fireproximityprompt then
+					fireproximityprompt(targetData.prompt)
+				end
+			end)
+		end
+
+		if targetData.click then
+			pcall(function()
+				if fireclickdetector then
+					fireclickdetector(targetData.click)
+				end
+			end)
+		end
+
+		if targetData.part and root and firetouchinterest then
+			pcall(function()
+				firetouchinterest(root, targetData.part, 0)
+				task.wait(0.05)
+				firetouchinterest(root, targetData.part, 1)
+			end)
+		end
+	end
+
+	-- Cek juga ProximityPrompt atau ClickDetector terdekat dalam radius 14 stud
+	if root then
+		for _, desc in ipairs(workspace:GetDescendants()) do
+			if desc:IsA("ProximityPrompt") and desc.Enabled then
+				local p = desc.Parent
+				local pPos = p and (p:IsA("BasePart") and p.Position or (p:IsA("Model") and p.PrimaryPart and p.PrimaryPart.Position))
+				if pPos and (pPos - root.Position).Magnitude <= 14 then
+					pcall(function()
+						if fireproximityprompt then fireproximityprompt(desc) end
+					end)
+				end
+			elseif desc:IsA("ClickDetector") then
+				local p = desc.Parent
+				if p and p:IsA("BasePart") and (p.Position - root.Position).Magnitude <= 14 then
+					pcall(function()
+						if fireclickdetector then fireclickdetector(desc) end
+					end)
+				end
+			end
+		end
+	end
+
+	-- Coba variasi argumen remote Gym umum
+	local tryArgs = {
+		"Enter", "EnterGym", "Join", "JoinGym",
+		"Start", "StartTraining", "Train", "Equip", "Use"
+	}
+	for _, arg in ipairs(tryArgs) do
+		pcall(function()
+			GymRemote:FireServer(arg)
+		end)
+	end
+end
+
+-- Jalan memakai PathfindingService + anti-stuck loncat
 local function walkAndEnterGym()
 	if state.walking then return end
 	state.walking = true
+
 	pcall(function()
 		local char = LocalPlayer.Character
 		local hum = char and char:FindFirstChildWhichIsA("Humanoid")
 		local root = char and char:FindFirstChild("HumanoidRootPart")
 		if not hum or not root then return end
 
-		local bestPos, bestPrompt, bestDist = nil, nil, math.huge
-		for _, obj in ipairs(workspace:GetDescendants()) do
-			local n = string.lower(obj.Name)
-			if string.find(n, "gym") or string.find(n, "curl") or string.find(n, "lift") or string.find(n, "train") then
-				local pos, prompt = nil, nil
-				if obj:IsA("ProximityPrompt") then
-					prompt = obj
-					local p = obj.Parent
-					if p and p:IsA("BasePart") then pos = p.Position
-					elseif p and p:IsA("Model") and p.PrimaryPart then pos = p.PrimaryPart.Position end
-				elseif obj:IsA("BasePart") then
-					pos = obj.Position
-					prompt = obj:FindFirstChildWhichIsA("ProximityPrompt", true)
-				elseif obj:IsA("Model") then
-					pos = obj.PrimaryPart and obj.PrimaryPart.Position or (obj:FindFirstChildWhichIsA("BasePart", true) and obj:FindFirstChildWhichIsA("BasePart", true).Position)
-					prompt = obj:FindFirstChildWhichIsA("ProximityPrompt", true)
+		local target = findGymTarget()
+		if not target or not target.pos then return end
+
+		local path = PathfindingService:CreatePath({
+			AgentRadius = 2.5,
+			AgentHeight = 5,
+			AgentCanJump = true,
+			WaypointSpacing = 4
+		})
+
+		local ok = pcall(function()
+			path:ComputeAsync(root.Position, target.pos)
+		end)
+
+		if ok and path.Status == Enum.PathStatus.Success then
+			local waypoints = path:GetWaypoints()
+			for i = 2, #waypoints do
+				if not state.autoGym then break end
+				local wp = waypoints[i]
+				if wp.Action == Enum.PathWaypointAction.Jump then
+					hum.Jump = true
 				end
-				if pos then
-					local d = (pos - root.Position).Magnitude
-					if d < bestDist and d > 2 then
-						bestDist, bestPos, bestPrompt = d, pos, prompt
+				hum:MoveTo(wp.Position)
+
+				local lastPos = root.Position
+				local stuckTimer = 0
+				local stepTimer = 0
+
+				while state.autoGym and stepTimer < 3.5 do
+					if (root.Position - wp.Position).Magnitude <= 4.5 then
+						break
+					end
+					task.wait(0.15)
+					stepTimer += 0.15
+
+					-- Deteksi macet / kepentok
+					if (root.Position - lastPos).Magnitude < 0.45 then
+						stuckTimer += 0.15
+						if stuckTimer >= 0.75 then
+							hum.Jump = true
+							hum:MoveTo(wp.Position + Vector3.new(math.random(-3, 3), 0, math.random(-3, 3)))
+							stuckTimer = 0
+						end
+					else
+						stuckTimer = 0
+						lastPos = root.Position
 					end
 				end
 			end
-		end
-
-		if bestPos then
-			hum:MoveTo(bestPos)
+		else
+			-- Fallback MoveTo dengan anti-stuck jika path gagal dihitung
+			hum:MoveTo(target.pos)
+			local lastPos = root.Position
+			local stuckTimer = 0
 			local t = 0
-			while t < 7 and state.autoGym do
-				if (root.Position - bestPos).Magnitude <= 6 then break end
+			while state.autoGym and t < 7 do
+				if (root.Position - target.pos).Magnitude <= 6 then break end
 				task.wait(0.2)
 				t += 0.2
+				if (root.Position - lastPos).Magnitude < 0.5 then
+					stuckTimer += 0.2
+					if stuckTimer >= 0.8 then
+						hum.Jump = true
+						hum:MoveTo(target.pos)
+						stuckTimer = 0
+					end
+				else
+					stuckTimer = 0
+					lastPos = root.Position
+				end
 			end
 		end
 
-		if bestPrompt and bestPrompt.Enabled then
-			pcall(function() fireproximityprompt(bestPrompt) end)
+		-- Jika sudah cukup dekat, pemicu masuk ke mode/UI Gym
+		if root and (root.Position - target.pos).Magnitude <= 12 then
+			triggerEnterGym(target)
 		end
-		pcall(function() GymRemote:FireServer("Enter") end)
-		pcall(function() GymRemote:FireServer("Start") end)
-		pcall(function() GymRemote:FireServer("Train") end)
 	end)
+
 	state.walking = false
 end
 
+-- UI Simpel
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "EZDayHub"
 ScreenGui.ResetOnSpawn = false
@@ -146,7 +310,7 @@ Main.Active = true
 Main.Draggable = true
 Main.ClipsDescendants = true
 Main.Parent = ScreenGui
-addCorner(Main, 10, false)
+addCorner(Main, 10)
 
 local Top = Instance.new("Frame")
 Top.Size = UDim2.new(1, 0, 0, MIN_H)
@@ -174,7 +338,7 @@ MinBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 MinBtn.Font = Enum.Font.GothamBold
 MinBtn.TextSize = 14
 MinBtn.Parent = Top
-addCorner(MinBtn, 6, false)
+addCorner(MinBtn, 6)
 
 local List = Instance.new("Frame")
 List.Size = UDim2.new(1, -16, 1, -44)
@@ -197,7 +361,7 @@ local function addToggle(name, order, onToggle)
 	Btn.TextSize = 12
 	Btn.LayoutOrder = order
 	Btn.Parent = List
-	addCorner(Btn, 8, false)
+	addCorner(Btn, 8)
 
 	local on = false
 	Btn.MouseButton1Click:Connect(function()
@@ -221,7 +385,7 @@ FpsBox.BackgroundColor3 = Color3.fromRGB(34, 37, 48)
 FpsBox.BorderSizePixel = 0
 FpsBox.LayoutOrder = 4
 FpsBox.Parent = List
-addCorner(FpsBox, 8, false)
+addCorner(FpsBox, 8)
 
 local FpsTxt = Instance.new("TextLabel")
 FpsTxt.Size = UDim2.new(1, -92, 1, 0)
@@ -243,7 +407,7 @@ SubBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 SubBtn.Font = Enum.Font.GothamBold
 SubBtn.TextSize = 11
 SubBtn.Parent = FpsBox
-addCorner(SubBtn, 6, false)
+addCorner(SubBtn, 6)
 
 local AddBtn = Instance.new("TextButton")
 AddBtn.Size = UDim2.new(0, 38, 0, 24)
@@ -254,7 +418,7 @@ AddBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 AddBtn.Font = Enum.Font.GothamBold
 AddBtn.TextSize = 11
 AddBtn.Parent = FpsBox
-addCorner(AddBtn, 6, false)
+addCorner(AddBtn, 6)
 
 local function refreshFps()
 	FpsTxt.Text = "FPS: " .. tostring(state.targetFps)
