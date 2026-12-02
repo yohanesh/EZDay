@@ -18,7 +18,6 @@ for _, container in ipairs({PlayerGui, game:GetService("CoreGui")}) do
 	end)
 end
 
--- State
 local state = {
 	autoClick = false,
 	autoRebirth = false,
@@ -30,13 +29,18 @@ local state = {
 local MIN_FPS = 5
 local MAX_FPS = 30
 
--- Penyimpanan data asli untuk fitur Restore saat AFK Saver OFF
 local savedLighting = {}
 local savedEffects = {}
 local savedParts = {}
 local savedVFX = {}
 local savedTextures = {}
 local descendantConn = nil
+
+local function clearMap(tbl)
+	for k in pairs(tbl) do
+		tbl[k] = nil
+	end
+end
 
 local function addCorner(parent, radiusPx)
 	local corner = Instance.new("UICorner")
@@ -62,7 +66,6 @@ local function setFps(fps)
 	end)
 end
 
--- Optimasi satuan untuk objek (mendukung restore)
 local function optimizeInstance(obj)
 	if not obj or not obj.Parent then return end
 
@@ -100,7 +103,6 @@ local function optimizeInstance(obj)
 	end
 end
 
--- Aktif / Nonaktif AFK Saver dengan Restore penuh
 local function setAfkSaver(active)
 	if active then
 		setFps(state.targetFps)
@@ -152,26 +154,23 @@ local function setAfkSaver(active)
 			end
 		end)
 	else
-		-- Putus pemantau efek baru
 		if descendantConn then
 			descendantConn:Disconnect()
 			descendantConn = nil
 		end
 
-		-- Kembalikan FPS & QualityLevel
 		setFps(60)
 		pcall(function()
 			settings().Rendering.QualityLevel = Enum.QualityLevel.Automatic
 		end)
 
-		-- Kembalikan Lighting & PostEffect
 		pcall(function()
 			if next(savedLighting) ~= nil then
 				Lighting.GlobalShadows = savedLighting.GlobalShadows
 				Lighting.FogEnd = savedLighting.FogEnd
 				Lighting.EnvironmentDiffuseScale = savedLighting.EnvironmentDiffuseScale
 				Lighting.EnvironmentSpecularScale = savedLighting.EnvironmentSpecularScale
-				table.clear(savedLighting)
+				clearMap(savedLighting)
 			end
 
 			for eff, origVal in pairs(savedEffects) do
@@ -183,10 +182,9 @@ local function setAfkSaver(active)
 					end
 				end
 			end
-			table.clear(savedEffects)
+			clearMap(savedEffects)
 		end)
 
-		-- Kembalikan Part, Partikel, Lampu, dan Tekstur
 		pcall(function()
 			for part, props in pairs(savedParts) do
 				if part and part.Parent then
@@ -195,28 +193,26 @@ local function setAfkSaver(active)
 					part.Reflectance = props.Reflectance
 				end
 			end
-			table.clear(savedParts)
+			clearMap(savedParts)
 
 			for vfx, wasEnabled in pairs(savedVFX) do
 				if vfx and vfx.Parent then
 					vfx.Enabled = wasEnabled
 				end
 			end
-			table.clear(savedVFX)
+			clearMap(savedVFX)
 
 			for tex, origTrans in pairs(savedTextures) do
 				if tex and tex.Parent then
 					tex.Transparency = origTrans
 				end
 			end
-			table.clear(savedTextures)
+			clearMap(savedTextures)
 		end)
 	end
 end
 
--- ==========================================
--- UI MODERN & RINGAN
--- ==========================================
+-- UI Modern & Ringan
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "EZDayHub"
 ScreenGui.ResetOnSpawn = false
@@ -241,7 +237,6 @@ Main.Parent = ScreenGui
 addCorner(Main, 12)
 local mainStroke = addStroke(Main, Color3.fromRGB(46, 52, 68), 1.2)
 
--- Header
 local Header = Instance.new("Frame")
 Header.Name = "Header"
 Header.Size = UDim2.new(1, 0, 0, HEADER_H)
@@ -250,7 +245,6 @@ Header.BorderSizePixel = 0
 Header.Parent = Main
 addCorner(Header, 12)
 
--- Penutup sudut bawah header agar menyatu mulus dengan body
 local HeaderPatch = Instance.new("Frame")
 HeaderPatch.Size = UDim2.new(1, 0, 0, 12)
 HeaderPatch.Position = UDim2.new(0, 0, 1, -12)
@@ -292,176 +286,4 @@ local MinBtn = Instance.new("TextButton")
 MinBtn.Name = "MinBtn"
 MinBtn.Size = UDim2.new(0, 26, 0, 26)
 MinBtn.Position = UDim2.new(1, -34, 0.5, -13)
-MinBtn.BackgroundColor3 = Color3.fromRGB(34, 38, 52)
-MinBtn.Text = "−"
-MinBtn.TextColor3 = Color3.fromRGB(225, 230, 242)
-MinBtn.Font = Enum.Font.GothamBold
-MinBtn.TextSize = 15
-MinBtn.AutoButtonColor = false
-MinBtn.Parent = Header
-addCorner(MinBtn, 7)
-
--- Body Container
-local Body = Instance.new("Frame")
-Body.Name = "Body"
-Body.Size = UDim2.new(1, -20, 1, -(HEADER_H + 12))
-Body.Position = UDim2.new(0, 10, 0, HEADER_H + 6)
-Body.BackgroundTransparency = 1
-Body.Visible = true
-Body.Parent = Main
-
-local ListLayout = Instance.new("UIListLayout")
-ListLayout.Padding = UDim.new(0, 7)
-ListLayout.SortOrder = Enum.SortOrder.LayoutOrder
-ListLayout.Parent = Body
-
--- Helper Pembuat Switch Toggle Modern
-local function createSwitchRow(titleText, subText, order, onChanged)
-	local Card = Instance.new("TextButton")
-	Card.Size = UDim2.new(1, 0, 0, 38)
-	Card.BackgroundColor3 = Color3.fromRGB(24, 27, 36)
-	Card.Text = ""
-	Card.AutoButtonColor = false
-	Card.LayoutOrder = order
-	Card.Parent = Body
-	addCorner(Card, 9)
-	local cardStroke = addStroke(Card, Color3.fromRGB(38, 43, 56), 1)
-
-	local NameLbl = Instance.new("TextLabel")
-	NameLbl.Size = UDim2.new(1, -64, 0, 18)
-	NameLbl.Position = UDim2.new(0, 12, 0, 4)
-	NameLbl.BackgroundTransparency = 1
-	NameLbl.Text = titleText
-	NameLbl.TextColor3 = Color3.fromRGB(236, 240, 248)
-	NameLbl.Font = Enum.Font.GothamSemibold
-	NameLbl.TextSize = 12
-	NameLbl.TextXAlignment = Enum.TextXAlignment.Left
-	NameLbl.Parent = Card
-
-	local SubLbl = Instance.new("TextLabel")
-	SubLbl.Size = UDim2.new(1, -64, 0, 14)
-	SubLbl.Position = UDim2.new(0, 12, 0, 20)
-	SubLbl.BackgroundTransparency = 1
-	SubLbl.Text = subText
-	SubLbl.TextColor3 = Color3.fromRGB(130, 138, 160)
-	SubLbl.Font = Enum.Font.Gotham
-	SubLbl.TextSize = 10
-	SubLbl.TextXAlignment = Enum.TextXAlignment.Left
-	SubLbl.Parent = Card
-
-	local Track = Instance.new("Frame")
-	Track.Size = UDim2.new(0, 38, 0, 20)
-	Track.Position = UDim2.new(1, -48, 0.5, -10)
-	Track.BackgroundColor3 = Color3.fromRGB(46, 51, 66)
-	Track.BorderSizePixel = 0
-	Track.Parent = Card
-	addCorner(Track, 10)
-
-	local Thumb = Instance.new("Frame")
-	Thumb.Size = UDim2.new(0, 14, 0, 14)
-	Thumb.Position = UDim2.new(0, 3, 0.5, -7)
-	Thumb.BackgroundColor3 = Color3.fromRGB(245, 247, 252)
-	Thumb.BorderSizePixel = 0
-	Thumb.Parent = Track
-	addCorner(Thumb, 7)
-
-	local active = false
-	local tInfo = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-
-	Card.MouseButton1Click:Connect(function()
-		active = not active
-		TweenService:Create(Track, tInfo, {
-			BackgroundColor3 = active and Color3.fromRGB(46, 184, 114) or Color3.fromRGB(46, 51, 66)
-		}):Play()
-		TweenService:Create(Thumb, tInfo, {
-			Position = active and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7)
-		}):Play()
-		TweenService:Create(cardStroke, tInfo, {
-			Color = active and Color3.fromRGB(46, 184, 114) or Color3.fromRGB(38, 43, 56)
-		}):Play()
-		onChanged(active)
-	end)
-end
-
--- Row 1: Auto Click
-createSwitchRow("Auto Click", "Fast server curl packet", 1, function(v)
-	state.autoClick = v
-end)
-
--- Row 2: Auto Rebirth
-createSwitchRow("Auto Rebirth", "Auto claim when max level", 2, function(v)
-	state.autoRebirth = v
-end)
-
--- Row 3: AFK Saver
-createSwitchRow("AFK Saver", "No VFX, shadows & FPS cap", 3, function(v)
-	state.afkSaver = v
-	setAfkSaver(v)
-end)
-
--- Row 4: FPS Cap Control (-5 / +5 | 5 - 30 FPS)
-local FpsCard = Instance.new("Frame")
-FpsCard.Size = UDim2.new(1, 0, 0, 36)
-FpsCard.BackgroundColor3 = Color3.fromRGB(24, 27, 36)
-FpsCard.BorderSizePixel = 0
-FpsCard.LayoutOrder = 4
-FpsCard.Parent = Body
-addCorner(FpsCard, 9)
-addStroke(FpsCard, Color3.fromRGB(38, 43, 56), 1)
-
-local FpsLbl = Instance.new("TextLabel")
-FpsLbl.Size = UDim2.new(1, -96, 1, 0)
-FpsLbl.Position = UDim2.new(0, 12, 0, 0)
-FpsLbl.BackgroundTransparency = 1
-FpsLbl.Text = "Target FPS: 20"
-FpsLbl.TextColor3 = Color3.fromRGB(236, 240, 248)
-FpsLbl.Font = Enum.Font.GothamSemibold
-FpsLbl.TextSize = 12
-FpsLbl.TextXAlignment = Enum.TextXAlignment.Left
-FpsLbl.Parent = FpsCard
-
-local MinusBtn = Instance.new("TextButton")
-MinusBtn.Size = UDim2.new(0, 36, 0, 24)
-MinusBtn.Position = UDim2.new(1, -84, 0.5, -12)
-MinusBtn.BackgroundColor3 = Color3.fromRGB(38, 43, 58)
-MinusBtn.Text = "-5"
-MinusBtn.TextColor3 = Color3.fromRGB(236, 240, 248)
-MinusBtn.Font = Enum.Font.GothamBold
-MinusBtn.TextSize = 11
-MinusBtn.AutoButtonColor = false
-MinusBtn.Parent = FpsCard
-addCorner(MinusBtn, 6)
-
-local PlusBtn = Instance.new("TextButton")
-PlusBtn.Size = UDim2.new(0, 36, 0, 24)
-PlusBtn.Position = UDim2.new(1, -42, 0.5, -12)
-PlusBtn.BackgroundColor3 = Color3.fromRGB(38, 43, 58)
-PlusBtn.Text = "+5"
-PlusBtn.TextColor3 = Color3.fromRGB(236, 240, 248)
-PlusBtn.Font = Enum.Font.GothamBold
-PlusBtn.TextSize = 11
-PlusBtn.AutoButtonColor = false
-PlusBtn.Parent = FpsCard
-addCorner(PlusBtn, 6)
-
-local function updateFpsUi()
-	FpsLbl.Text = "Target FPS: " .. tostring(state.targetFps)
-	if state.afkSaver then
-		setFps(state.targetFps)
-	end
-end
-
-MinusBtn.MouseButton1Click:Connect(function()
-	state.targetFps = math.clamp(state.targetFps - 5, MIN_FPS, MAX_FPS)
-	updateFpsUi()
-end)
-
-PlusBtn.MouseButton1Click:Connect(function()
-	state.targetFps = math.clamp(state.targetFps + 5, MIN_FPS, MAX_FPS)
-	updateFpsUi()
-end)
-
--- Logika Minimize Anti-Bug
-local minDebounce = false
-MinBtn.MouseButton1Click:Connect(function()
-	if minDebounce then return end
+MinBtn.BackgroundColor3 = Color3.fromRGB(34,
