@@ -1,13 +1,15 @@
--- EZDay Hub v3 (UDim Fixed)
+-- EZDay Hub | Modern Lightweight UI + Full Reversible AFK Saver + Anti-AFK
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 local Lighting = game:GetService("Lighting")
+local VirtualUser = game:GetService("VirtualUser")
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 local GymRemote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Gym")
 
+-- Bersihkan UI lama jika script dijalankan ulang
 for _, container in ipairs({PlayerGui, game:GetService("CoreGui")}) do
 	pcall(function()
 		local old = container:FindFirstChild("EZDayHub")
@@ -20,23 +22,43 @@ end
 local state = {
 	autoClick = false,
 	autoRebirth = false,
-	autoGym = false,
+	antiAfk = true, -- Aktif otomatis sejak load agar aman saat tinggal AFK
 	afkSaver = false,
 	minimized = false,
-	targetFps = 20,
-	walking = false
+	targetFps = 20
 }
 
-local function addCorner(instance, pxOrScale, isScale)
-	pcall(function()
-		local c = Instance.new("UICorner")
-		if isScale then
-			c.CornerRadius = UDim.new(pxOrScale, 0)
-		else
-			c.CornerRadius = UDim.new(0, pxOrScale)
-		end
-		c.Parent = instance
-	end)
+local MIN_FPS = 5
+local MAX_FPS = 30
+
+local savedLighting = {}
+local savedEffects = {}
+local savedParts = {}
+local savedVFX = {}
+local savedTextures = {}
+local descendantConn = nil
+local idledConn = nil
+
+local function clearMap(tbl)
+	for k in pairs(tbl) do
+		tbl[k] = nil
+	end
+end
+
+local function addCorner(parent, radiusPx)
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, radiusPx)
+	corner.Parent = parent
+	return corner
+end
+
+local function addStroke(parent, color, thickness)
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = color
+	stroke.Thickness = thickness or 1
+	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	stroke.Parent = parent
+	return stroke
 end
 
 local function setFps(fps)
@@ -47,86 +69,182 @@ local function setFps(fps)
 	end)
 end
 
-local function applyAfkSaver(active)
-	setFps(active and state.targetFps or 60)
+-- Kirim sinyal aktivitas ringan agar tidak terdeteksi idle
+local function sendAntiAfkPulse()
 	pcall(function()
-		settings().Rendering.QualityLevel = active and Enum.QualityLevel.Level01 or Enum.QualityLevel.Automatic
-	end)
-	pcall(function()
-		Lighting.GlobalShadows = not active
-		for _, v in ipairs(Lighting:GetDescendants()) do
-			if v:IsA("BloomEffect") or v:IsA("SunRaysEffect") or v:IsA("DepthOfFieldEffect") or v:IsA("BlurEffect") then
-				v.Enabled = not active
-			end
-		end
-		if active then
-			for _, obj in ipairs(workspace:GetDescendants()) do
-				if obj:IsA("BasePart") then
-					obj.Material = Enum.Material.SmoothPlastic
-					obj.CastShadow = false
-				elseif obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") then
-					obj.Enabled = false
-				end
-			end
-		end
+		local cam = workspace.CurrentCamera
+		local cf = cam and cam.CFrame or CFrame.new()
+		VirtualUser:CaptureController()
+		VirtualUser:ClickButton2(Vector2.new(), cf)
 	end)
 end
 
-local function walkAndEnterGym()
-	if state.walking then return end
-	state.walking = true
-	pcall(function()
-		local char = LocalPlayer.Character
-		local hum = char and char:FindFirstChildWhichIsA("Humanoid")
-		local root = char and char:FindFirstChild("HumanoidRootPart")
-		if not hum or not root then return end
+local function setAntiAfk(enabled)
+	state.antiAfk = enabled
+	if idledConn then
+		idledConn:Disconnect()
+		idledConn = nil
+	end
 
-		local bestPos, bestPrompt, bestDist = nil, nil, math.huge
-		for _, obj in ipairs(workspace:GetDescendants()) do
-			local n = string.lower(obj.Name)
-			if string.find(n, "gym") or string.find(n, "curl") or string.find(n, "lift") or string.find(n, "train") then
-				local pos, prompt = nil, nil
-				if obj:IsA("ProximityPrompt") then
-					prompt = obj
-					local p = obj.Parent
-					if p and p:IsA("BasePart") then pos = p.Position
-					elseif p and p:IsA("Model") and p.PrimaryPart then pos = p.PrimaryPart.Position end
-				elseif obj:IsA("BasePart") then
-					pos = obj.Position
-					prompt = obj:FindFirstChildWhichIsA("ProximityPrompt", true)
-				elseif obj:IsA("Model") then
-					pos = obj.PrimaryPart and obj.PrimaryPart.Position or (obj:FindFirstChildWhichIsA("BasePart", true) and obj:FindFirstChildWhichIsA("BasePart", true).Position)
-					prompt = obj:FindFirstChildWhichIsA("ProximityPrompt", true)
+	if enabled then
+		idledConn = LocalPlayer.Idled:Connect(function()
+			if state.antiAfk then
+				sendAntiAfkPulse()
+			end
+		end)
+		sendAntiAfkPulse()
+	end
+end
+
+local function optimizeInstance(obj)
+	if not obj or not obj.Parent then return end
+
+	if obj:IsA("BasePart") then
+		if not savedParts[obj] then
+			savedParts[obj] = {
+				Material = obj.Material,
+				CastShadow = obj.CastShadow,
+				Reflectance = obj.Reflectance
+			}
+		end
+		obj.Material = Enum.Material.SmoothPlastic
+		obj.CastShadow = false
+		obj.Reflectance = 0
+	elseif obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") or obj:IsA("Fire") or obj:IsA("Smoke") or obj:IsA("Sparkles") then
+		if savedVFX[obj] == nil then
+			savedVFX[obj] = obj.Enabled
+		end
+		obj.Enabled = false
+	elseif obj:IsA("PointLight") or obj:IsA("SpotLight") or obj:IsA("SurfaceLight") then
+		if savedVFX[obj] == nil then
+			savedVFX[obj] = obj.Enabled
+		end
+		obj.Enabled = false
+	elseif obj:IsA("Decal") or obj:IsA("Texture") then
+		if savedTextures[obj] == nil then
+			savedTextures[obj] = obj.Transparency
+		end
+		obj.Transparency = 1
+	elseif obj:IsA("PostEffect") then
+		if savedEffects[obj] == nil then
+			savedEffects[obj] = obj.Enabled
+		end
+		obj.Enabled = false
+	end
+end
+
+local function setAfkSaver(active)
+	if active then
+		setFps(state.targetFps)
+
+		pcall(function()
+			settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
+		end)
+
+		pcall(function()
+			if next(savedLighting) == nil then
+				savedLighting.GlobalShadows = Lighting.GlobalShadows
+				savedLighting.FogEnd = Lighting.FogEnd
+				savedLighting.EnvironmentDiffuseScale = Lighting.EnvironmentDiffuseScale
+				savedLighting.EnvironmentSpecularScale = Lighting.EnvironmentSpecularScale
+			end
+			Lighting.GlobalShadows = false
+			Lighting.EnvironmentDiffuseScale = 0
+			Lighting.EnvironmentSpecularScale = 0
+
+			for _, eff in ipairs(Lighting:GetDescendants()) do
+				if eff:IsA("PostEffect") then
+					if savedEffects[eff] == nil then
+						savedEffects[eff] = eff.Enabled
+					end
+					eff.Enabled = false
+				elseif eff:IsA("Atmosphere") then
+					if savedEffects[eff] == nil then
+						savedEffects[eff] = eff.Density
+					end
+					eff.Density = 0
 				end
-				if pos then
-					local d = (pos - root.Position).Magnitude
-					if d < bestDist and d > 2 then
-						bestDist, bestPos, bestPrompt = d, pos, prompt
+			end
+		end)
+
+		pcall(function()
+			for _, obj in ipairs(workspace:GetDescendants()) do
+				optimizeInstance(obj)
+			end
+		end)
+
+		if descendantConn then
+			descendantConn:Disconnect()
+		end
+		descendantConn = workspace.DescendantAdded:Connect(function(obj)
+			if state.afkSaver then
+				task.defer(function()
+					optimizeInstance(obj)
+				end)
+			end
+		end)
+	else
+		if descendantConn then
+			descendantConn:Disconnect()
+			descendantConn = nil
+		end
+
+		setFps(60)
+		pcall(function()
+			settings().Rendering.QualityLevel = Enum.QualityLevel.Automatic
+		end)
+
+		pcall(function()
+			if next(savedLighting) ~= nil then
+				Lighting.GlobalShadows = savedLighting.GlobalShadows
+				Lighting.FogEnd = savedLighting.FogEnd
+				Lighting.EnvironmentDiffuseScale = savedLighting.EnvironmentDiffuseScale
+				Lighting.EnvironmentSpecularScale = savedLighting.EnvironmentSpecularScale
+				clearMap(savedLighting)
+			end
+
+			for eff, origVal in pairs(savedEffects) do
+				if eff and eff.Parent then
+					if eff:IsA("PostEffect") then
+						eff.Enabled = origVal
+					elseif eff:IsA("Atmosphere") then
+						eff.Density = origVal
 					end
 				end
 			end
-		end
+			clearMap(savedEffects)
+		end)
 
-		if bestPos then
-			hum:MoveTo(bestPos)
-			local t = 0
-			while t < 7 and state.autoGym do
-				if (root.Position - bestPos).Magnitude <= 6 then break end
-				task.wait(0.2)
-				t += 0.2
+		pcall(function()
+			for part, props in pairs(savedParts) do
+				if part and part.Parent then
+					part.Material = props.Material
+					part.CastShadow = props.CastShadow
+					part.Reflectance = props.Reflectance
+				end
 			end
-		end
+			clearMap(savedParts)
 
-		if bestPrompt and bestPrompt.Enabled then
-			pcall(function() fireproximityprompt(bestPrompt) end)
-		end
-		pcall(function() GymRemote:FireServer("Enter") end)
-		pcall(function() GymRemote:FireServer("Start") end)
-		pcall(function() GymRemote:FireServer("Train") end)
-	end)
-	state.walking = false
+			for vfx, wasEnabled in pairs(savedVFX) do
+				if vfx and vfx.Parent then
+					vfx.Enabled = wasEnabled
+				end
+			end
+			clearMap(savedVFX)
+
+			for tex, origTrans in pairs(savedTextures) do
+				if tex and tex.Parent then
+					tex.Transparency = origTrans
+				end
+			end
+			clearMap(savedTextures)
+		end)
+	end
 end
 
+-- ==========================================
+-- UI MODERN & RINGAN
+-- ==========================================
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "EZDayHub"
 ScreenGui.ResetOnSpawn = false
@@ -134,185 +252,308 @@ ScreenGui.DisplayOrder = 999
 ScreenGui.IgnoreGuiInset = true
 ScreenGui.Parent = PlayerGui
 
-local EXP_H = 232
-local MIN_H = 36
+local PANEL_W = 240
+local EXPANDED_H = 260
+local HEADER_H = 40
 
 local Main = Instance.new("Frame")
-Main.Size = UDim2.new(0, 228, 0, EXP_H)
+Main.Name = "Main"
+Main.Size = UDim2.new(0, PANEL_W, 0, EXPANDED_H)
 Main.Position = UDim2.new(0.04, 0, 0.22, 0)
-Main.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
+Main.BackgroundColor3 = Color3.fromRGB(16, 18, 24)
 Main.BorderSizePixel = 0
 Main.Active = true
 Main.Draggable = true
 Main.ClipsDescendants = true
 Main.Parent = ScreenGui
-addCorner(Main, 10, false)
+addCorner(Main, 12)
+addStroke(Main, Color3.fromRGB(46, 52, 68), 1.2)
 
-local Top = Instance.new("Frame")
-Top.Size = UDim2.new(1, 0, 0, MIN_H)
-Top.BackgroundColor3 = Color3.fromRGB(30, 33, 42)
-Top.BorderSizePixel = 0
-Top.Parent = Main
+local Header = Instance.new("Frame")
+Header.Name = "Header"
+Header.Size = UDim2.new(1, 0, 0, HEADER_H)
+Header.BackgroundColor3 = Color3.fromRGB(22, 25, 34)
+Header.BorderSizePixel = 0
+Header.Parent = Main
+addCorner(Header, 12)
+
+local HeaderPatch = Instance.new("Frame")
+HeaderPatch.Size = UDim2.new(1, 0, 0, 12)
+HeaderPatch.Position = UDim2.new(0, 0, 1, -12)
+HeaderPatch.BackgroundColor3 = Color3.fromRGB(22, 25, 34)
+HeaderPatch.BorderSizePixel = 0
+HeaderPatch.Parent = Header
+
+local StatusDot = Instance.new("Frame")
+StatusDot.Size = UDim2.new(0, 8, 0, 8)
+StatusDot.Position = UDim2.new(0, 13, 0.5, -4)
+StatusDot.BackgroundColor3 = Color3.fromRGB(56, 189, 124)
+StatusDot.BorderSizePixel = 0
+StatusDot.Parent = Header
+addCorner(StatusDot, 4)
 
 local Title = Instance.new("TextLabel")
-Title.Size = UDim2.new(1, -46, 1, 0)
-Title.Position = UDim2.new(0, 12, 0, 0)
+Title.Size = UDim2.new(0, 80, 1, 0)
+Title.Position = UDim2.new(0, 28, 0, 0)
 Title.BackgroundTransparency = 1
 Title.Text = "EZDay"
-Title.TextColor3 = Color3.fromRGB(255, 255, 255)
+Title.TextColor3 = Color3.fromRGB(244, 246, 252)
 Title.Font = Enum.Font.GothamBold
 Title.TextSize = 14
 Title.TextXAlignment = Enum.TextXAlignment.Left
-Title.Parent = Top
+Title.Parent = Header
+
+local Badge = Instance.new("TextLabel")
+Badge.Size = UDim2.new(0, 38, 0, 18)
+Badge.Position = UDim2.new(0, 78, 0.5, -9)
+Badge.BackgroundColor3 = Color3.fromRGB(34, 40, 56)
+Badge.Text = "AFK"
+Badge.TextColor3 = Color3.fromRGB(145, 165, 210)
+Badge.Font = Enum.Font.GothamBold
+Badge.TextSize = 10
+Badge.Parent = Header
+addCorner(Badge, 5)
 
 local MinBtn = Instance.new("TextButton")
-MinBtn.Size = UDim2.new(0, 26, 0, 24)
-MinBtn.Position = UDim2.new(1, -32, 0.5, -12)
-MinBtn.BackgroundColor3 = Color3.fromRGB(48, 52, 66)
-MinBtn.Text = "-"
-MinBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+MinBtn.Name = "MinBtn"
+MinBtn.Size = UDim2.new(0, 26, 0, 26)
+MinBtn.Position = UDim2.new(1, -34, 0.5, -13)
+MinBtn.BackgroundColor3 = Color3.fromRGB(34, 38, 52)
+MinBtn.Text = "−"
+MinBtn.TextColor3 = Color3.fromRGB(225, 230, 242)
 MinBtn.Font = Enum.Font.GothamBold
-MinBtn.TextSize = 14
-MinBtn.Parent = Top
-addCorner(MinBtn, 6, false)
+MinBtn.TextSize = 15
+MinBtn.AutoButtonColor = false
+MinBtn.Parent = Header
+addCorner(MinBtn, 7)
 
-local List = Instance.new("Frame")
-List.Size = UDim2.new(1, -16, 1, -44)
-List.Position = UDim2.new(0, 8, 0, 40)
-List.BackgroundTransparency = 1
-List.Parent = Main
+local Body = Instance.new("Frame")
+Body.Name = "Body"
+Body.Size = UDim2.new(1, -20, 1, -(HEADER_H + 12))
+Body.Position = UDim2.new(0, 10, 0, HEADER_H + 6)
+Body.BackgroundTransparency = 1
+Body.Visible = true
+Body.Parent = Main
 
-local Layout = Instance.new("UIListLayout")
-Layout.Padding = UDim.new(0, 6)
-Layout.SortOrder = Enum.SortOrder.LayoutOrder
-Layout.Parent = List
+local ListLayout = Instance.new("UIListLayout")
+ListLayout.Padding = UDim.new(0, 7)
+ListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+ListLayout.Parent = Body
 
-local function addToggle(name, order, onToggle)
-	local Btn = Instance.new("TextButton")
-	Btn.Size = UDim2.new(1, 0, 0, 34)
-	Btn.BackgroundColor3 = Color3.fromRGB(34, 37, 48)
-	Btn.Text = name .. ": OFF"
-	Btn.TextColor3 = Color3.fromRGB(240, 240, 240)
-	Btn.Font = Enum.Font.GothamSemibold
-	Btn.TextSize = 12
-	Btn.LayoutOrder = order
-	Btn.Parent = List
-	addCorner(Btn, 8, false)
+local function createSwitchRow(titleText, subText, order, defaultOn, onChanged)
+	local Card = Instance.new("TextButton")
+	Card.Size = UDim2.new(1, 0, 0, 38)
+	Card.BackgroundColor3 = Color3.fromRGB(24, 27, 36)
+	Card.Text = ""
+	Card.AutoButtonColor = false
+	Card.LayoutOrder = order
+	Card.Parent = Body
+	addCorner(Card, 9)
+	local cardStroke = addStroke(Card, Color3.fromRGB(38, 43, 56), 1)
 
-	local on = false
-	Btn.MouseButton1Click:Connect(function()
-		on = not on
-		Btn.Text = name .. (on and ": ON" or ": OFF")
-		Btn.BackgroundColor3 = on and Color3.fromRGB(38, 145, 85) or Color3.fromRGB(34, 37, 48)
-		onToggle(on)
+	local NameLbl = Instance.new("TextLabel")
+	NameLbl.Size = UDim2.new(1, -64, 0, 18)
+	NameLbl.Position = UDim2.new(0, 12, 0, 4)
+	NameLbl.BackgroundTransparency = 1
+	NameLbl.Text = titleText
+	NameLbl.TextColor3 = Color3.fromRGB(236, 240, 248)
+	NameLbl.Font = Enum.Font.GothamSemibold
+	NameLbl.TextSize = 12
+	NameLbl.TextXAlignment = Enum.TextXAlignment.Left
+	NameLbl.Parent = Card
+
+	local SubLbl = Instance.new("TextLabel")
+	SubLbl.Size = UDim2.new(1, -64, 0, 14)
+	SubLbl.Position = UDim2.new(0, 12, 0, 20)
+	SubLbl.BackgroundTransparency = 1
+	SubLbl.Text = subText
+	SubLbl.TextColor3 = Color3.fromRGB(130, 138, 160)
+	SubLbl.Font = Enum.Font.Gotham
+	SubLbl.TextSize = 10
+	SubLbl.TextXAlignment = Enum.TextXAlignment.Left
+	SubLbl.Parent = Card
+
+	local Track = Instance.new("Frame")
+	Track.Size = UDim2.new(0, 38, 0, 20)
+	Track.Position = UDim2.new(1, -48, 0.5, -10)
+	Track.BackgroundColor3 = defaultOn and Color3.fromRGB(46, 184, 114) or Color3.fromRGB(46, 51, 66)
+	Track.BorderSizePixel = 0
+	Track.Parent = Card
+	addCorner(Track, 10)
+
+	local Thumb = Instance.new("Frame")
+	Thumb.Size = UDim2.new(0, 14, 0, 14)
+	Thumb.Position = defaultOn and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7)
+	Thumb.BackgroundColor3 = Color3.fromRGB(245, 247, 252)
+	Thumb.BorderSizePixel = 0
+	Thumb.Parent = Track
+	addCorner(Thumb, 7)
+
+	if defaultOn then
+		cardStroke.Color = Color3.fromRGB(46, 184, 114)
+	end
+
+	local active = defaultOn
+	local tInfo = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+
+	Card.MouseButton1Click:Connect(function()
+		active = not active
+		TweenService:Create(Track, tInfo, {
+			BackgroundColor3 = active and Color3.fromRGB(46, 184, 114) or Color3.fromRGB(46, 51, 66)
+		}):Play()
+		TweenService:Create(Thumb, tInfo, {
+			Position = active and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7)
+		}):Play()
+		TweenService:Create(cardStroke, tInfo, {
+			Color = active and Color3.fromRGB(46, 184, 114) or Color3.fromRGB(38, 43, 56)
+		}):Play()
+		onChanged(active)
 	end)
 end
 
-addToggle("Auto Click", 1, function(v) state.autoClick = v end)
-addToggle("Auto Rebirth", 2, function(v) state.autoRebirth = v end)
-addToggle("Auto Walk & Gym", 3, function(v)
-	state.autoGym = v
-	if v then task.spawn(walkAndEnterGym) end
+createSwitchRow("Auto Click", "Fast server curl packet", 1, false, function(v)
+	state.autoClick = v
 end)
 
-local FpsBox = Instance.new("Frame")
-FpsBox.Size = UDim2.new(1, 0, 0, 34)
-FpsBox.BackgroundColor3 = Color3.fromRGB(34, 37, 48)
-FpsBox.BorderSizePixel = 0
-FpsBox.LayoutOrder = 4
-FpsBox.Parent = List
-addCorner(FpsBox, 8, false)
+createSwitchRow("Auto Rebirth", "Auto claim when max level", 2, false, function(v)
+	state.autoRebirth = v
+end)
 
-local FpsTxt = Instance.new("TextLabel")
-FpsTxt.Size = UDim2.new(1, -92, 1, 0)
-FpsTxt.Position = UDim2.new(0, 10, 0, 0)
-FpsTxt.BackgroundTransparency = 1
-FpsTxt.Text = "FPS: 20"
-FpsTxt.TextColor3 = Color3.fromRGB(240, 240, 240)
-FpsTxt.Font = Enum.Font.GothamSemibold
-FpsTxt.TextSize = 12
-FpsTxt.TextXAlignment = Enum.TextXAlignment.Left
-FpsTxt.Parent = FpsBox
+createSwitchRow("Anti-AFK", "Prevent 20m idle kick/rejoin", 3, true, function(v)
+	setAntiAfk(v)
+end)
 
-local SubBtn = Instance.new("TextButton")
-SubBtn.Size = UDim2.new(0, 38, 0, 24)
-SubBtn.Position = UDim2.new(1, -84, 0.5, -12)
-SubBtn.BackgroundColor3 = Color3.fromRGB(55, 60, 76)
-SubBtn.Text = "-5"
-SubBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-SubBtn.Font = Enum.Font.GothamBold
-SubBtn.TextSize = 11
-SubBtn.Parent = FpsBox
-addCorner(SubBtn, 6, false)
+createSwitchRow("AFK Saver", "No VFX, shadows & FPS cap", 4, false, function(v)
+	state.afkSaver = v
+	setAfkSaver(v)
+end)
 
-local AddBtn = Instance.new("TextButton")
-AddBtn.Size = UDim2.new(0, 38, 0, 24)
-AddBtn.Position = UDim2.new(1, -42, 0.5, -12)
-AddBtn.BackgroundColor3 = Color3.fromRGB(55, 60, 76)
-AddBtn.Text = "+5"
-AddBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-AddBtn.Font = Enum.Font.GothamBold
-AddBtn.TextSize = 11
-AddBtn.Parent = FpsBox
-addCorner(AddBtn, 6, false)
+local FpsCard = Instance.new("Frame")
+FpsCard.Size = UDim2.new(1, 0, 0, 36)
+FpsCard.BackgroundColor3 = Color3.fromRGB(24, 27, 36)
+FpsCard.BorderSizePixel = 0
+FpsCard.LayoutOrder = 5
+FpsCard.Parent = Body
+addCorner(FpsCard, 9)
+addStroke(FpsCard, Color3.fromRGB(38, 43, 56), 1)
 
-local function refreshFps()
-	FpsTxt.Text = "FPS: " .. tostring(state.targetFps)
+local FpsLbl = Instance.new("TextLabel")
+FpsLbl.Size = UDim2.new(1, -96, 1, 0)
+FpsLbl.Position = UDim2.new(0, 12, 0, 0)
+FpsLbl.BackgroundTransparency = 1
+FpsLbl.Text = "Target FPS: 20"
+FpsLbl.TextColor3 = Color3.fromRGB(236, 240, 248)
+FpsLbl.Font = Enum.Font.GothamSemibold
+FpsLbl.TextSize = 12
+FpsLbl.TextXAlignment = Enum.TextXAlignment.Left
+FpsLbl.Parent = FpsCard
+
+local MinusBtn = Instance.new("TextButton")
+MinusBtn.Size = UDim2.new(0, 36, 0, 24)
+MinusBtn.Position = UDim2.new(1, -84, 0.5, -12)
+MinusBtn.BackgroundColor3 = Color3.fromRGB(38, 43, 58)
+MinusBtn.Text = "-5"
+MinusBtn.TextColor3 = Color3.fromRGB(236, 240, 248)
+MinusBtn.Font = Enum.Font.GothamBold
+MinusBtn.TextSize = 11
+MinusBtn.AutoButtonColor = false
+MinusBtn.Parent = FpsCard
+addCorner(MinusBtn, 6)
+
+local PlusBtn = Instance.new("TextButton")
+PlusBtn.Size = UDim2.new(0, 36, 0, 24)
+PlusBtn.Position = UDim2.new(1, -42, 0.5, -12)
+PlusBtn.BackgroundColor3 = Color3.fromRGB(38, 43, 58)
+PlusBtn.Text = "+5"
+PlusBtn.TextColor3 = Color3.fromRGB(236, 240, 248)
+PlusBtn.Font = Enum.Font.GothamBold
+PlusBtn.TextSize = 11
+PlusBtn.AutoButtonColor = false
+PlusBtn.Parent = FpsCard
+addCorner(PlusBtn, 6)
+
+local function updateFpsUi()
+	FpsLbl.Text = "Target FPS: " .. tostring(state.targetFps)
 	if state.afkSaver then
 		setFps(state.targetFps)
 	end
 end
 
-SubBtn.MouseButton1Click:Connect(function()
-	state.targetFps = math.clamp(state.targetFps - 5, 5, 30)
-	refreshFps()
+MinusBtn.MouseButton1Click:Connect(function()
+	state.targetFps = math.clamp(state.targetFps - 5, MIN_FPS, MAX_FPS)
+	updateFpsUi()
 end)
 
-AddBtn.MouseButton1Click:Connect(function()
-	state.targetFps = math.clamp(state.targetFps + 5, 5, 30)
-	refreshFps()
+PlusBtn.MouseButton1Click:Connect(function()
+	state.targetFps = math.clamp(state.targetFps + 5, MIN_FPS, MAX_FPS)
+	updateFpsUi()
 end)
 
-addToggle("AFK Saver", 5, function(v)
-	state.afkSaver = v
-	applyAfkSaver(v)
-end)
-
+local minDebounce = false
 MinBtn.MouseButton1Click:Connect(function()
+	if minDebounce then return end
+	minDebounce = true
+
 	state.minimized = not state.minimized
-	MinBtn.Text = state.minimized and "+" or "-"
-	TweenService:Create(Main, TweenInfo.new(0.18), {
-		Size = state.minimized and UDim2.new(0, 228, 0, MIN_H) or UDim2.new(0, 228, 0, EXP_H)
-	}):Play()
+	MinBtn.Text = state.minimized and "+" or "−"
+	HeaderPatch.Visible = not state.minimized
+
+	if state.minimized then
+		Body.Visible = false
+		local tw = TweenService:Create(Main, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = UDim2.new(0, PANEL_W, 0, HEADER_H)
+		})
+		tw:Play()
+		tw.Completed:Wait()
+	else
+		local tw = TweenService:Create(Main, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = UDim2.new(0, PANEL_W, 0, EXPANDED_H)
+		})
+		tw:Play()
+		tw.Completed:Wait()
+		Body.Visible = true
+	end
+
+	minDebounce = false
 end)
 
+-- Aktifkan Anti-AFK sejak awal
+setAntiAfk(true)
+
+-- Heartbeat Anti-AFK berkala (setiap 10 menit) saat aktif
+task.spawn(function()
+	while ScreenGui.Parent do
+		task.wait(600)
+		if state.antiAfk and ScreenGui.Parent then
+			sendAntiAfkPulse()
+		end
+	end
+end)
+
+-- Loop Auto Click
 task.spawn(function()
 	while ScreenGui.Parent do
 		if state.autoClick then
-			pcall(function() GymRemote:FireServer("Click") end)
+			pcall(function()
+				GymRemote:FireServer("Click")
+			end)
 		end
 		task.wait(0.1)
 	end
 end)
 
+-- Loop Auto Rebirth
 task.spawn(function()
 	while ScreenGui.Parent do
 		if state.autoRebirth then
 			pcall(function()
 				GymRemote:FireServer("Rebirth")
 				local r = ReplicatedStorage.Remotes:FindFirstChild("Rebirth")
-				if r and r:IsA("RemoteEvent") then r:FireServer() end
+				if r and r:IsA("RemoteEvent") then
+					r:FireServer()
+				end
 			end)
 		end
 		task.wait(1)
-	end
-end)
-
-task.spawn(function()
-	while ScreenGui.Parent do
-		if state.autoGym and not state.walking then
-			walkAndEnterGym()
-		end
-		task.wait(4)
 	end
 end)
