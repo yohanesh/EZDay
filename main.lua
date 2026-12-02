@@ -1,9 +1,11 @@
--- EZDay Hub v4 (Pathfinding + Anti-Stuck + Enter Gym)
+-- EZDay Hub v5 (Empty Non-1.5x Gym Slot + Auto Click TRAIN)
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local PathfindingService = game:GetService("PathfindingService")
 local TweenService = game:GetService("TweenService")
 local Lighting = game:GetService("Lighting")
+local GuiService = game:GetService("GuiService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
@@ -69,8 +71,50 @@ local function applyAfkSaver(active)
 	end)
 end
 
--- Cari target posisi & objek pemicu di sekitar Gym
-local function findGymTarget()
+-- Cek apakah objek / sekitar objek berlabel 1.5x / heavy / premium
+local function isPremiumOr15x(obj)
+	local blockedKeywords = {"1.5", "15x", "1.5x", "heavy", "vip", "premium", "pass", "robux", "x1.5"}
+	local function hasBlockedText(str)
+		local s = string.lower(tostring(str or ""))
+		for _, kw in ipairs(blockedKeywords) do
+			if string.find(s, kw, 1, true) then
+				return true
+			end
+		end
+		return false
+	end
+
+	if hasBlockedText(obj.Name) then
+		return true
+	end
+
+	for _, d in ipairs(obj:GetDescendants()) do
+		if hasBlockedText(d.Name) then
+			return true
+		end
+		if (d:IsA("TextLabel") or d:IsA("TextButton")) and hasBlockedText(d.Text) then
+			return true
+		end
+	end
+
+	return false
+end
+
+-- Cek apakah posisi dekat dengan pemain lain (dianggap sudah ditempati)
+local function isOccupiedByOtherPlayer(pos)
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LocalPlayer and plr.Character then
+			local otherRoot = plr.Character:FindFirstChild("HumanoidRootPart")
+			if otherRoot and (otherRoot.Position - pos).Magnitude <= 8.5 then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+-- Cari slot/station gym kosong dan bukan 1.5x
+local function findEmptyNormalGymTarget()
 	local char = LocalPlayer.Character
 	local root = char and char:FindFirstChild("HumanoidRootPart")
 	if not root then
@@ -81,8 +125,14 @@ local function findGymTarget()
 	local bestDist = math.huge
 
 	for _, obj in ipairs(workspace:GetDescendants()) do
+		if isPremiumOr15x(obj) then
+			continue
+		end
+
 		local n = string.lower(obj.Name)
-		if string.find(n, "gym") or string.find(n, "curl") or string.find(n, "lift") or string.find(n, "train") then
+		local isCandidate = string.find(n, "gym") or string.find(n, "curl") or string.find(n, "lift") or string.find(n, "train") or string.find(n, "station") or string.find(n, "bench") or string.find(n, "rack")
+
+		if isCandidate then
 			local pos = nil
 			local targetPart = nil
 			local prompt = nil
@@ -113,7 +163,7 @@ local function findGymTarget()
 				if obj:IsA("ClickDetector") then clickDet = obj end
 			end
 
-			if pos then
+			if pos and not isOccupiedByOtherPlayer(pos) then
 				local dist = (pos - root.Position).Magnitude
 				if dist < bestDist and dist > 2 then
 					bestDist = dist
@@ -132,7 +182,52 @@ local function findGymTarget()
 	return bestData
 end
 
--- Picu interaksi masuk mode Gym saat sudah sampai di dekatnya
+-- Klik tombol TRAIN yang muncul di UI
+local function clickTrainButton()
+	local clicked = false
+
+	for _, g in ipairs(PlayerGui:GetDescendants()) do
+		if g:IsA("GuiObject") and g.Visible and g.AbsoluteSize.X > 10 and g.AbsoluteSize.Y > 10 then
+			local txt = ""
+			if g:IsA("TextButton") or g:IsA("TextLabel") then
+				txt = string.lower(g.Text)
+			end
+			local nm = string.lower(g.Name)
+
+			if string.find(txt, "train", 1, true) or string.find(nm, "train", 1, true) then
+				local btn = g:IsA("GuiButton") and g or g:FindFirstAncestorWhichIsA("GuiButton")
+				if btn and btn.Visible then
+					pcall(function()
+						if firesignal and btn.MouseButton1Click then
+							firesignal(btn.MouseButton1Click)
+							clicked = true
+						end
+					end)
+
+					if not clicked then
+						pcall(function()
+							local absPos = btn.AbsolutePosition
+							local absSize = btn.AbsoluteSize
+							local cx = absPos.X + (absSize.X * 0.5)
+							local cy = absPos.Y + (absSize.Y * 0.5) + GuiService:GetGuiInset().Y
+							VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, true, game, 1)
+							task.wait(0.05)
+							VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, false, game, 1)
+							clicked = true
+						end)
+					end
+				end
+			end
+		end
+	end
+
+	if not clicked then
+		pcall(function() GymRemote:FireServer("Train") end)
+		pcall(function() GymRemote:FireServer("Start") end)
+	end
+end
+
+-- Picu interaksi masuk saat tiba di slot kosong
 local function triggerEnterGym(targetData)
 	local char = LocalPlayer.Character
 	local root = char and char:FindFirstChild("HumanoidRootPart")
@@ -163,41 +258,11 @@ local function triggerEnterGym(targetData)
 		end
 	end
 
-	-- Cek juga ProximityPrompt atau ClickDetector terdekat dalam radius 14 stud
-	if root then
-		for _, desc in ipairs(workspace:GetDescendants()) do
-			if desc:IsA("ProximityPrompt") and desc.Enabled then
-				local p = desc.Parent
-				local pPos = p and (p:IsA("BasePart") and p.Position or (p:IsA("Model") and p.PrimaryPart and p.PrimaryPart.Position))
-				if pPos and (pPos - root.Position).Magnitude <= 14 then
-					pcall(function()
-						if fireproximityprompt then fireproximityprompt(desc) end
-					end)
-				end
-			elseif desc:IsA("ClickDetector") then
-				local p = desc.Parent
-				if p and p:IsA("BasePart") and (p.Position - root.Position).Magnitude <= 14 then
-					pcall(function()
-						if fireclickdetector then fireclickdetector(desc) end
-					end)
-				end
-			end
-		end
-	end
-
-	-- Coba variasi argumen remote Gym umum
-	local tryArgs = {
-		"Enter", "EnterGym", "Join", "JoinGym",
-		"Start", "StartTraining", "Train", "Equip", "Use"
-	}
-	for _, arg in ipairs(tryArgs) do
-		pcall(function()
-			GymRemote:FireServer(arg)
-		end)
-	end
+	task.wait(0.35)
+	clickTrainButton()
 end
 
--- Jalan memakai PathfindingService + anti-stuck loncat
+-- Jalan ke slot kosong pakai PathfindingService + anti-stuck
 local function walkAndEnterGym()
 	if state.walking then return end
 	state.walking = true
@@ -208,7 +273,7 @@ local function walkAndEnterGym()
 		local root = char and char:FindFirstChild("HumanoidRootPart")
 		if not hum or not root then return end
 
-		local target = findGymTarget()
+		local target = findEmptyNormalGymTarget()
 		if not target or not target.pos then return end
 
 		local path = PathfindingService:CreatePath({
@@ -226,6 +291,10 @@ local function walkAndEnterGym()
 			local waypoints = path:GetWaypoints()
 			for i = 2, #waypoints do
 				if not state.autoGym then break end
+				if isOccupiedByOtherPlayer(target.pos) then
+					break -- Batalkan jika tiba-tiba ditempati orang lain
+				end
+
 				local wp = waypoints[i]
 				if wp.Action == Enum.PathWaypointAction.Jump then
 					hum.Jump = true
@@ -243,7 +312,6 @@ local function walkAndEnterGym()
 					task.wait(0.15)
 					stepTimer += 0.15
 
-					-- Deteksi macet / kepentok
 					if (root.Position - lastPos).Magnitude < 0.45 then
 						stuckTimer += 0.15
 						if stuckTimer >= 0.75 then
@@ -258,7 +326,6 @@ local function walkAndEnterGym()
 				end
 			end
 		else
-			-- Fallback MoveTo dengan anti-stuck jika path gagal dihitung
 			hum:MoveTo(target.pos)
 			local lastPos = root.Position
 			local stuckTimer = 0
@@ -281,8 +348,7 @@ local function walkAndEnterGym()
 			end
 		end
 
-		-- Jika sudah cukup dekat, pemicu masuk ke mode/UI Gym
-		if root and (root.Position - target.pos).Magnitude <= 12 then
+		if root and (root.Position - target.pos).Magnitude <= 12 and not isOccupiedByOtherPlayer(target.pos) then
 			triggerEnterGym(target)
 		end
 	end)
