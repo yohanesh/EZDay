@@ -25,7 +25,7 @@ local state = {
 	antiAfk = true,
 	afkSaver = true,
 	minimized = false,
-	targetFps = 20
+	targetFps = 5
 }
 
 local MIN_FPS = 5
