@@ -1,4 +1,4 @@
--- EZDay Hub | Lightweight AFK & Performance Script
+-- EZDay Hub | Auto-On Default (For Autoexecute)
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
@@ -18,11 +18,12 @@ for _, container in ipairs({PlayerGui, game:GetService("CoreGui")}) do
 	end)
 end
 
+-- Semua fitur default ON (true)
 local state = {
-	autoClick = false,
-	autoRebirth = false,
+	autoClick = true,
+	autoRebirth = true,
 	antiAfk = true,
-	afkSaver = false,
+	afkSaver = true,
 	minimized = false,
 	targetFps = 20
 }
@@ -403,19 +404,19 @@ local function createSwitchRow(titleText, subText, order, defaultOn, onChanged)
 	end)
 end
 
-createSwitchRow("Auto Click", "Fast server curl packet", 1, false, function(v)
+createSwitchRow("Auto Click", "Fast server curl packet", 1, state.autoClick, function(v)
 	state.autoClick = v
 end)
 
-createSwitchRow("Auto Rebirth", "Auto claim when max level", 2, false, function(v)
+createSwitchRow("Auto Rebirth", "Auto claim when max level", 2, state.autoRebirth, function(v)
 	state.autoRebirth = v
 end)
 
-createSwitchRow("Anti-AFK", "Prevent idle kick", 3, true, function(v)
+createSwitchRow("Anti-AFK", "Prevent idle kick", 3, state.antiAfk, function(v)
 	setAntiAfk(v)
 end)
 
-createSwitchRow("AFK Saver", "No VFX, shadows & FPS cap", 4, false, function(v)
+createSwitchRow("AFK Saver", "No VFX, shadows & FPS cap", 4, state.afkSaver, function(v)
 	state.afkSaver = v
 	setAfkSaver(v)
 end)
@@ -509,7 +510,9 @@ MinBtn.MouseButton1Click:Connect(function()
 	minDebounce = false
 end)
 
-setAntiAfk(true)
+-- Aktifkan Anti-AFK & AFK Saver langsung saat script dimuat
+setAntiAfk(state.antiAfk)
+setAfkSaver(state.afkSaver)
 
 task.spawn(function()
 	while ScreenGui.Parent do
