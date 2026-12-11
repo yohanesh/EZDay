@@ -1,28 +1,28 @@
--- EZDay Spy v3.5 | Simple Header Minimize + Auto-To-Logs + Popup Detail
+-- EZDay Auto Fishing (Toggle UI + Minimize + Status)
 local Players = game:GetService("Players")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local LogService = game:GetService("LogService")
+local RunService = game:GetService("RunService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+local VirtualUser = game:GetService("VirtualUser")
 local CoreGui = game:GetService("CoreGui")
 
 local LocalPlayer = Players.LocalPlayer
-local PlayerGui = LocalPlayer and LocalPlayer:FindFirstChildOfClass("PlayerGui")
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
 local function safeParent(gui)
 	if pcall(function() gui.Parent = CoreGui end) then return end
-	if PlayerGui then
-		pcall(function() gui.Parent = PlayerGui end)
-	end
+	pcall(function() gui.Parent = PlayerGui end)
+end
+
+-- Cleanup instance lama
+if getgenv().EZDayFishCleanup then
+	pcall(getgenv().EZDayFishCleanup)
 end
 
 for _, root in ipairs({CoreGui, PlayerGui}) do
-	if root then
-		pcall(function()
-			for _, name in ipairs({"EZDaySpyController", "EZDaySpyViewer", "EZDaySpyPopup"}) do
-				local old = root:FindFirstChild(name)
-				if old then old:Destroy() end
-			end
-		end)
-	end
+	pcall(function()
+		local old = root:FindFirstChild("EZDayAutoFishGui")
+		if old then old:Destroy() end
+	end)
 end
 
 local function round(parent, px)
@@ -42,680 +42,328 @@ local function stroke(parent, color, thick)
 end
 
 local state = {
-	spyEnabled = false,
-	skipChat = true,
-	includeHidden = false,
-	maxScanPerType = 120
+	autoFish = false,
+	antiAfk = true,
+	minimized = false
 }
 
-local logs = {}
-local MAX_LOGS = 400
-local viewerVisible = true
+local active = true
+local holding = false
+local idledConn = nil
 
-local function formatValue(val, indent)
-	indent = indent or 0
-	local pad = string.rep("    ", indent)
-	local nextPad = string.rep("    ", indent + 1)
-	local t = typeof(val)
-
-	if t == "string" then
-		return string.format("%q", val)
-	elseif t == "number" or t == "boolean" then
-		return tostring(val)
-	elseif t == "nil" then
-		return "nil"
-	elseif t == "Vector3" then
-		return string.format("Vector3.new(%s, %s, %s)", tostring(val.X), tostring(val.Y), tostring(val.Z))
-	elseif t == "Vector2" then
-		return string.format("Vector2.new(%s, %s)", tostring(val.X), tostring(val.Y))
-	elseif t == "CFrame" then
-		local p = val.Position
-		return string.format("CFrame.new(%s, %s, %s)", tostring(p.X), tostring(p.Y), tostring(p.Z))
-	elseif t == "Instance" then
-		return val:GetFullName()
-	elseif t == "table" then
-		local parts = {"{"}
-		for k, v in pairs(val) do
-			local keyStr = (type(k) == "string") and string.format("[%q]", k) or string.format("[%s]", tostring(k))
-			table.insert(parts, string.format("%s%s = %s,", nextPad, keyStr, formatValue(v, indent + 1)))
-		end
-		table.insert(parts, pad .. "}")
-		return table.concat(parts, "\n")
-	else
-		return string.format("%s(%s)", t, tostring(val))
-	end
-end
-
-local function buildRemoteCallSnippet(remoteObj, methodName, args)
-	local path = remoteObj:GetFullName()
-	local fullPathExpr = path:match("^game%.") and path or ("game." .. path)
-	if #args == 0 then
-		return string.format("%s:%s()", fullPathExpr, methodName)
-	end
-	local formattedArgs = {}
-	for _, a in ipairs(args) do
-		table.insert(formattedArgs, formatValue(a, 0))
-	end
-	return string.format("%s:%s(%s)", fullPathExpr, methodName, table.concat(formattedArgs, ", "))
-end
-
-local function pushLog(category, title, detail)
-	table.insert(logs, {
-		time = os.date("%H:%M:%S"),
-		category = category,
-		title = tostring(title),
-		detail = tostring(detail)
-	})
-	if #logs > MAX_LOGS then
-		table.remove(logs, 1)
-	end
-end
-
-local function getAllLogsText()
-	if #logs == 0 then return "" end
-	local out = table.create(#logs)
-	for i, entry in ipairs(logs) do
-		out[i] = string.format("[%s][%s] %s\n%s", entry.time, entry.category, entry.title, entry.detail)
-	end
-	return table.concat(out, "\n\n---\n\n")
-end
-
-local logServiceConn = nil
-pcall(function()
-	logServiceConn = LogService.MessageOut:Connect(function(message, msgType)
-		if not state.spyEnabled then return end
-		local cat = "CONSOLE"
-		if msgType == Enum.MessageType.MessageWarning then
-			cat = "WARN"
-		elseif msgType == Enum.MessageType.MessageError then
-			cat = "ERR"
-		end
-		pushLog(cat, message, string.format("Type: %s\nMessage: %s", tostring(msgType.Name), tostring(message)))
+local function setHold(flag)
+	if holding == flag then return end
+	holding = flag
+	pcall(function()
+		VirtualInputManager:SendMouseButtonEvent(500, 500, 0, flag, game, 1)
 	end)
+end
+
+local function clickGui(btn)
+	if not btn then return end
+	if firesignal then
+		local ok = pcall(function()
+			if btn:IsA("TextButton") or btn:IsA("ImageButton") then
+				firesignal(btn.MouseButton1Click)
+				firesignal(btn.Activated)
+			end
+		end)
+		if ok then return end
+	end
+	pcall(function()
+		local pos = btn.AbsolutePosition
+		local size = btn.AbsoluteSize
+		local cx = pos.X + (size.X * 0.5)
+		local cy = pos.Y + (size.Y * 0.5) + 36
+		VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, true, game, 1)
+		task.wait(0.05)
+		VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, false, game, 1)
+	end)
+end
+
+local function pulseAntiAfk()
+	pcall(function()
+		local cam = workspace.CurrentCamera
+		VirtualUser:CaptureController()
+		VirtualUser:ClickButton2(Vector2.new(), cam and cam.CFrame or CFrame.new())
+	end)
+end
+
+-- ==========================================
+-- UI PANEL (Toggle + Status + Minimize)
+-- ==========================================
+local Gui = Instance.new("ScreenGui")
+Gui.Name = "EZDayAutoFishGui"
+Gui.ResetOnSpawn = false
+Gui.DisplayOrder = 999999
+Gui.IgnoreGuiInset = true
+safeParent(Gui)
+
+local W, H, MIN_H = 244, 172, 34
+
+local Main = Instance.new("Frame")
+Main.Size = UDim2.new(0, W, 0, H)
+Main.Position = UDim2.new(0.04, 0, 0.25, 0)
+Main.BackgroundColor3 = Color3.fromRGB(15, 17, 23)
+Main.BorderSizePixel = 0
+Main.Active = true
+Main.Draggable = true
+Main.ClipsDescendants = true
+Main.Parent = Gui
+round(Main, 10)
+stroke(Main, Color3.fromRGB(48, 56, 76), 1.2)
+
+local Header = Instance.new("Frame")
+Header.Size = UDim2.new(1, 0, 0, MIN_H)
+Header.BackgroundColor3 = Color3.fromRGB(22, 26, 36)
+Header.BorderSizePixel = 0
+Header.Parent = Main
+round(Header, 10)
+
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1, -66, 1, 0)
+Title.Position = UDim2.new(0, 10, 0, 0)
+Title.BackgroundTransparency = 1
+Title.Text = "EZDay Auto Fish"
+Title.TextColor3 = Color3.fromRGB(242, 246, 255)
+Title.Font = Enum.Font.GothamBold
+Title.TextSize = 12
+Title.TextXAlignment = Enum.TextXAlignment.Left
+Title.Parent = Header
+
+local MinBtn = Instance.new("TextButton")
+MinBtn.Size = UDim2.new(0, 24, 0, 22)
+MinBtn.Position = UDim2.new(1, -56, 0.5, -11)
+MinBtn.BackgroundColor3 = Color3.fromRGB(45, 52, 70)
+MinBtn.Text = "-"
+MinBtn.TextColor3 = Color3.fromRGB(235, 240, 252)
+MinBtn.Font = Enum.Font.GothamBold
+MinBtn.TextSize = 13
+MinBtn.AutoButtonColor = false
+MinBtn.Parent = Header
+round(MinBtn, 6)
+
+local CloseBtn = Instance.new("TextButton")
+CloseBtn.Size = UDim2.new(0, 24, 0, 22)
+CloseBtn.Position = UDim2.new(1, -28, 0.5, -11)
+CloseBtn.BackgroundColor3 = Color3.fromRGB(185, 55, 65)
+CloseBtn.Text = "X"
+CloseBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+CloseBtn.Font = Enum.Font.GothamBold
+CloseBtn.TextSize = 11
+CloseBtn.AutoButtonColor = false
+CloseBtn.Parent = Header
+round(CloseBtn, 6)
+
+local bodyItems = {}
+
+local ToggleBtn = Instance.new("TextButton")
+ToggleBtn.Size = UDim2.new(1, -16, 0, 34)
+ToggleBtn.Position = UDim2.new(0, 8, 0, 42)
+ToggleBtn.BackgroundColor3 = Color3.fromRGB(52, 58, 76)
+ToggleBtn.Text = "Auto Fish: OFF"
+ToggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+ToggleBtn.Font = Enum.Font.GothamBold
+ToggleBtn.TextSize = 12
+ToggleBtn.AutoButtonColor = false
+ToggleBtn.Parent = Main
+round(ToggleBtn, 8)
+table.insert(bodyItems, ToggleBtn)
+
+local AfkBtn = Instance.new("TextButton")
+AfkBtn.Size = UDim2.new(1, -16, 0, 28)
+AfkBtn.Position = UDim2.new(0, 8, 0, 82)
+AfkBtn.BackgroundColor3 = Color3.fromRGB(28, 34, 48)
+AfkBtn.Text = "Anti-AFK: ON"
+AfkBtn.TextColor3 = Color3.fromRGB(110, 225, 160)
+AfkBtn.Font = Enum.Font.GothamBold
+AfkBtn.TextSize = 11
+AfkBtn.AutoButtonColor = false
+AfkBtn.Parent = Main
+round(AfkBtn, 7)
+table.insert(bodyItems, AfkBtn)
+
+local StatusBox = Instance.new("TextLabel")
+StatusBox.Size = UDim2.new(1, -16, 0, 40)
+StatusBox.Position = UDim2.new(0, 8, 0, 118)
+StatusBox.BackgroundColor3 = Color3.fromRGB(11, 13, 18)
+StatusBox.Text = "Status: Standby (OFF)"
+StatusBox.TextColor3 = Color3.fromRGB(185, 198, 225)
+StatusBox.Font = Enum.Font.Code
+StatusBox.TextSize = 10
+StatusBox.TextWrapped = true
+StatusBox.TextXAlignment = Enum.TextXAlignment.Left
+StatusBox.Parent = Main
+round(StatusBox, 7)
+table.insert(bodyItems, StatusBox)
+
+local function setStatus(msg)
+	StatusBox.Text = "Status: " .. tostring(msg)
+end
+
+ToggleBtn.MouseButton1Click:Connect(function()
+	state.autoFish = not state.autoFish
+	if state.autoFish then
+		ToggleBtn.Text = "Auto Fish: ON"
+		ToggleBtn.BackgroundColor3 = Color3.fromRGB(46, 184, 114)
+		setStatus("Mencari UI mancing...")
+	else
+		setHold(false)
+		ToggleBtn.Text = "Auto Fish: OFF"
+		ToggleBtn.BackgroundColor3 = Color3.fromRGB(52, 58, 76)
+		setStatus("Standby (OFF)")
+	end
 end)
 
-local hooked = false
-pcall(function()
-	if not hooked and hookmetamethod and getnamecallmethod then
-		hooked = true
-		local oldNamecall
-		oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
-			local method = getnamecallmethod()
-			if state.spyEnabled and typeof(self) == "Instance" and (method == "FireServer" or method == "InvokeServer") then
-				if self:IsA("RemoteEvent") or self:IsA("RemoteFunction") then
-					local args = {...}
-					local snippet = buildRemoteCallSnippet(self, method, args)
-					pushLog("REMOTE", self.Name .. ":" .. method, snippet)
+AfkBtn.MouseButton1Click:Connect(function()
+	state.antiAfk = not state.antiAfk
+	AfkBtn.Text = state.antiAfk and "Anti-AFK: ON" or "Anti-AFK: OFF"
+	AfkBtn.TextColor3 = state.antiAfk and Color3.fromRGB(110, 225, 160) or Color3.fromRGB(180, 188, 205)
+end)
+
+MinBtn.MouseButton1Click:Connect(function()
+	state.minimized = not state.minimized
+	MinBtn.Text = state.minimized and "+" or "-"
+	for _, item in ipairs(bodyItems) do
+		item.Visible = not state.minimized
+	end
+	Main.Size = UDim2.new(0, W, 0, state.minimized and MIN_H or H)
+end)
+
+-- ==========================================
+-- DETEKSI POPUP HASIL/GAGAL, REELING, & FISH BTN
+-- ==========================================
+local function findPopupClose()
+	for _, gui in ipairs(PlayerGui:GetChildren()) do
+		if gui:IsA("ScreenGui") and gui.Enabled and gui.Name ~= "EZDayAutoFishGui" then
+			local matched = false
+			local btns = {}
+			for _, obj in ipairs(gui:GetDescendants()) do
+				if obj:IsA("GuiObject") and obj.Visible then
+					if obj:IsA("TextLabel") or obj:IsA("TextButton") then
+						local t = obj.Text:lower()
+						if t:find("fishing failed") or t:find("failed") or t:find("caught") or t:find("claim") or t:find("continue") or t:find("close") then
+							matched = true
+						end
+					end
+					if obj:IsA("TextButton") or obj:IsA("ImageButton") then
+						table.insert(btns, obj)
+					end
 				end
 			end
-			return oldNamecall(self, ...)
-		end)
-	end
-end)
-
--- ==========================================
--- 1. POPUP DETAIL LOG
--- ==========================================
-local PopupGui = Instance.new("ScreenGui")
-PopupGui.Name = "EZDaySpyPopup"
-PopupGui.ResetOnSpawn = false
-PopupGui.DisplayOrder = 1000001
-PopupGui.IgnoreGuiInset = true
-safeParent(PopupGui)
-
-local POPUP_W, POPUP_H, POPUP_MIN_H = 360, 235, 36
-local popupMin = false
-
-local PopupFrame = Instance.new("Frame")
-PopupFrame.Size = UDim2.new(0, POPUP_W, 0, POPUP_H)
-PopupFrame.Position = UDim2.new(0.5, -180, 0.5, -117)
-PopupFrame.BackgroundColor3 = Color3.fromRGB(16, 19, 27)
-PopupFrame.BorderSizePixel = 0
-PopupFrame.Active = true
-PopupFrame.Draggable = true
-PopupFrame.ClipsDescendants = true
-PopupFrame.Visible = false
-PopupFrame.Parent = PopupGui
-round(PopupFrame, 10)
-stroke(PopupFrame, Color3.fromRGB(70, 130, 235), 1.4)
-
-local PopupHeader = Instance.new("Frame")
-PopupHeader.Size = UDim2.new(1, 0, 0, 36)
-PopupHeader.BackgroundColor3 = Color3.fromRGB(24, 29, 41)
-PopupHeader.BorderSizePixel = 0
-PopupHeader.Parent = PopupFrame
-round(PopupHeader, 10)
-
-local PopupTitle = Instance.new("TextLabel")
-PopupTitle.Size = UDim2.new(1, -144, 1, 0)
-PopupTitle.Position = UDim2.new(0, 10, 0, 0)
-PopupTitle.BackgroundTransparency = 1
-PopupTitle.Text = "Detail Log"
-PopupTitle.TextColor3 = Color3.fromRGB(245, 248, 255)
-PopupTitle.Font = Enum.Font.GothamBold
-PopupTitle.TextSize = 12
-PopupTitle.TextXAlignment = Enum.TextXAlignment.Left
-PopupTitle.TextTruncate = Enum.TextTruncate.AtEnd
-PopupTitle.Parent = PopupHeader
-
-local PopupCopyBtn = Instance.new("TextButton")
-PopupCopyBtn.Size = UDim2.new(0, 60, 0, 24)
-PopupCopyBtn.Position = UDim2.new(1, -124, 0.5, -12)
-PopupCopyBtn.BackgroundColor3 = Color3.fromRGB(46, 184, 114)
-PopupCopyBtn.Text = "Copy"
-PopupCopyBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-PopupCopyBtn.Font = Enum.Font.GothamBold
-PopupCopyBtn.TextSize = 11
-PopupCopyBtn.AutoButtonColor = false
-PopupCopyBtn.Parent = PopupHeader
-round(PopupCopyBtn, 6)
-
-local PopupMinBtn = Instance.new("TextButton")
-PopupMinBtn.Size = UDim2.new(0, 24, 0, 24)
-PopupMinBtn.Position = UDim2.new(1, -58, 0.5, -12)
-PopupMinBtn.BackgroundColor3 = Color3.fromRGB(45, 52, 70)
-PopupMinBtn.Text = "-"
-PopupMinBtn.TextColor3 = Color3.fromRGB(235, 240, 252)
-PopupMinBtn.Font = Enum.Font.GothamBold
-PopupMinBtn.TextSize = 14
-PopupMinBtn.AutoButtonColor = false
-PopupMinBtn.Parent = PopupHeader
-round(PopupMinBtn, 6)
-
-local PopupCloseBtn = Instance.new("TextButton")
-PopupCloseBtn.Size = UDim2.new(0, 24, 0, 24)
-PopupCloseBtn.Position = UDim2.new(1, -29, 0.5, -12)
-PopupCloseBtn.BackgroundColor3 = Color3.fromRGB(185, 55, 65)
-PopupCloseBtn.Text = "X"
-PopupCloseBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-PopupCloseBtn.Font = Enum.Font.GothamBold
-PopupCloseBtn.TextSize = 11
-PopupCloseBtn.AutoButtonColor = false
-PopupCloseBtn.Parent = PopupHeader
-round(PopupCloseBtn, 6)
-
-local PopupScroll = Instance.new("ScrollingFrame")
-PopupScroll.Size = UDim2.new(1, -16, 1, -46)
-PopupScroll.Position = UDim2.new(0, 8, 0, 42)
-PopupScroll.BackgroundColor3 = Color3.fromRGB(11, 13, 18)
-PopupScroll.BorderSizePixel = 0
-PopupScroll.ScrollBarThickness = 5
-PopupScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
-PopupScroll.AutomaticCanvasSize = Enum.AutomaticSize.XY
-PopupScroll.Parent = PopupFrame
-round(PopupScroll, 7)
-
-local PopupDetailBox = Instance.new("TextBox")
-PopupDetailBox.Size = UDim2.new(1, -12, 0, 175)
-PopupDetailBox.Position = UDim2.new(0, 6, 0, 6)
-PopupDetailBox.BackgroundTransparency = 1
-PopupDetailBox.Text = ""
-PopupDetailBox.TextColor3 = Color3.fromRGB(215, 228, 250)
-PopupDetailBox.Font = Enum.Font.Code
-PopupDetailBox.TextSize = 11
-PopupDetailBox.TextXAlignment = Enum.TextXAlignment.Left
-PopupDetailBox.TextYAlignment = Enum.TextYAlignment.Top
-PopupDetailBox.TextWrapped = false
-PopupDetailBox.ClearTextOnFocus = false
-PopupDetailBox.TextEditable = false
-PopupDetailBox.AutomaticSize = Enum.AutomaticSize.XY
-PopupDetailBox.Parent = PopupScroll
-
-local currentPopupText = ""
-
-local function setPopupMinimized(flag)
-	popupMin = flag
-	PopupMinBtn.Text = popupMin and "+" or "-"
-	PopupScroll.Visible = not popupMin
-	PopupFrame.Size = UDim2.new(0, POPUP_W, 0, popupMin and POPUP_MIN_H or POPUP_H)
-end
-
-local function openPopup(entry)
-	PopupGui.Enabled = true
-	PopupTitle.Text = string.format("[%s] %s (%s)", entry.category, entry.title, entry.time)
-	currentPopupText = entry.detail
-	PopupDetailBox.Text = entry.detail
-	PopupCopyBtn.Text = "Copy"
-	PopupCopyBtn.BackgroundColor3 = Color3.fromRGB(46, 184, 114)
-	setPopupMinimized(false)
-	PopupFrame.Visible = true
-end
-
-PopupCopyBtn.MouseButton1Click:Connect(function()
-	if currentPopupText == "" then return end
-	local ok = false
-	if setclipboard then
-		ok = pcall(setclipboard, currentPopupText)
-	end
-	PopupCopyBtn.Text = ok and "Copied!" or "Ready"
-	task.delay(1.2, function()
-		if PopupCopyBtn and PopupCopyBtn.Parent then
-			PopupCopyBtn.Text = "Copy"
-		end
-	end)
-end)
-
-PopupMinBtn.MouseButton1Click:Connect(function()
-	setPopupMinimized(not popupMin)
-end)
-
-PopupCloseBtn.MouseButton1Click:Connect(function()
-	PopupFrame.Visible = false
-end)
-
--- ==========================================
--- 2. LOG VIEWER WINDOW
--- ==========================================
-local ViewerGui = Instance.new("ScreenGui")
-ViewerGui.Name = "EZDaySpyViewer"
-ViewerGui.ResetOnSpawn = false
-ViewerGui.DisplayOrder = 999999
-ViewerGui.IgnoreGuiInset = true
-safeParent(ViewerGui)
-
-local VIEW_W, VIEW_H, VIEW_MIN_H = 340, 230, 34
-local viewerMin = false
-
-local Viewer = Instance.new("Frame")
-Viewer.Size = UDim2.new(0, VIEW_W, 0, VIEW_H)
-Viewer.Position = UDim2.new(0.42, 0, 0.16, 0)
-Viewer.BackgroundColor3 = Color3.fromRGB(15, 17, 23)
-Viewer.BorderSizePixel = 0
-Viewer.Active = true
-Viewer.Draggable = true
-Viewer.ClipsDescendants = true
-Viewer.Visible = viewerVisible
-Viewer.Parent = ViewerGui
-round(Viewer, 10)
-stroke(Viewer, Color3.fromRGB(48, 56, 76), 1.2)
-
-local VHeader = Instance.new("Frame")
-VHeader.Size = UDim2.new(1, 0, 0, 34)
-VHeader.BackgroundColor3 = Color3.fromRGB(22, 26, 36)
-VHeader.BorderSizePixel = 0
-VHeader.Parent = Viewer
-round(VHeader, 10)
-
-local VTitle = Instance.new("TextLabel")
-VTitle.Size = UDim2.new(1, -178, 1, 0)
-VTitle.Position = UDim2.new(0, 10, 0, 0)
-VTitle.BackgroundTransparency = 1
-VTitle.Text = "Captured Logs"
-VTitle.TextColor3 = Color3.fromRGB(240, 245, 255)
-VTitle.Font = Enum.Font.GothamBold
-VTitle.TextSize = 12
-VTitle.TextXAlignment = Enum.TextXAlignment.Left
-VTitle.Parent = VHeader
-
-local CopyAllBtn = Instance.new("TextButton")
-CopyAllBtn.Size = UDim2.new(0, 68, 0, 22)
-CopyAllBtn.Position = UDim2.new(1, -168, 0.5, -11)
-CopyAllBtn.BackgroundColor3 = Color3.fromRGB(56, 120, 220)
-CopyAllBtn.Text = "Copy All"
-CopyAllBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-CopyAllBtn.Font = Enum.Font.GothamBold
-CopyAllBtn.TextSize = 10
-CopyAllBtn.AutoButtonColor = false
-CopyAllBtn.Parent = VHeader
-round(CopyAllBtn, 6)
-
-local ClearBtn = Instance.new("TextButton")
-ClearBtn.Size = UDim2.new(0, 48, 0, 22)
-ClearBtn.Position = UDim2.new(1, -94, 0.5, -11)
-ClearBtn.BackgroundColor3 = Color3.fromRGB(165, 52, 62)
-ClearBtn.Text = "Clear"
-ClearBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-ClearBtn.Font = Enum.Font.GothamBold
-ClearBtn.TextSize = 10
-ClearBtn.AutoButtonColor = false
-ClearBtn.Parent = VHeader
-round(ClearBtn, 6)
-
-local VMinBtn = Instance.new("TextButton")
-VMinBtn.Size = UDim2.new(0, 24, 0, 22)
-VMinBtn.Position = UDim2.new(1, -40, 0.5, -11)
-VMinBtn.BackgroundColor3 = Color3.fromRGB(45, 52, 70)
-VMinBtn.Text = "-"
-VMinBtn.TextColor3 = Color3.fromRGB(235, 240, 252)
-VMinBtn.Font = Enum.Font.GothamBold
-VMinBtn.TextSize = 13
-VMinBtn.AutoButtonColor = false
-VMinBtn.Parent = VHeader
-round(VMinBtn, 6)
-
-local LogScroll = Instance.new("ScrollingFrame")
-LogScroll.Size = UDim2.new(1, -16, 1, -44)
-LogScroll.Position = UDim2.new(0, 8, 0, 40)
-LogScroll.BackgroundColor3 = Color3.fromRGB(11, 13, 18)
-LogScroll.BorderSizePixel = 0
-LogScroll.ScrollBarThickness = 5
-LogScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
-LogScroll.Parent = Viewer
-round(LogScroll, 7)
-
-local LogLayout = Instance.new("UIListLayout")
-LogLayout.Padding = UDim.new(0, 4)
-LogLayout.SortOrder = Enum.SortOrder.LayoutOrder
-LogLayout.Parent = LogScroll
-
-local function refreshLogsUI()
-	for _, ch in ipairs(LogScroll:GetChildren()) do
-		if ch:IsA("TextButton") then
-			ch:Destroy()
+			if matched and #btns > 0 then
+				for _, b in ipairs(btns) do
+					local bn = b.Name:lower()
+					local bt = b:IsA("TextButton") and b.Text:lower() or ""
+					if bn:find("close") or bn:find("ok") or bn:find("exit") or bt:find("close") or bt:find("ok") or bt:find("claim") or bt:find("continue") then
+						return b
+					end
+				end
+				return btns[1]
+			end
 		end
 	end
-
-	local rowIdx = 0
-	for i = #logs, 1, -1 do
-		rowIdx += 1
-		local entry = logs[i]
-		local col = Color3.fromRGB(220, 228, 242)
-		if entry.category == "REMOTE" then
-			col = Color3.fromRGB(115, 215, 255)
-		elseif entry.category == "UI" then
-			col = Color3.fromRGB(110, 225, 160)
-		elseif entry.category == "WARN" then
-			col = Color3.fromRGB(250, 204, 21)
-		elseif entry.category == "ERR" then
-			col = Color3.fromRGB(248, 113, 113)
-		end
-
-		local btn = Instance.new("TextButton")
-		btn.Size = UDim2.new(1, -8, 0, 28)
-		btn.BackgroundColor3 = Color3.fromRGB(23, 27, 37)
-		btn.Text = string.format("[%s][%s] %s", entry.time, entry.category, entry.title)
-		btn.TextColor3 = col
-		btn.Font = Enum.Font.Code
-		btn.TextSize = 10
-		btn.TextXAlignment = Enum.TextXAlignment.Left
-		btn.TextTruncate = Enum.TextTruncate.AtEnd
-		btn.LayoutOrder = rowIdx
-		btn.AutoButtonColor = false
-		btn.Parent = LogScroll
-		round(btn, 5)
-
-		btn.MouseButton1Click:Connect(function()
-			openPopup(entry)
-		end)
-	end
-
-	VTitle.Text = "Captured Logs (" .. tostring(#logs) .. ")"
-	LogScroll.CanvasSize = UDim2.new(0, 0, 0, LogLayout.AbsoluteContentSize.Y + 8)
+	return nil
 end
 
-CopyAllBtn.MouseButton1Click:Connect(function()
-	local text = getAllLogsText()
-	if text == "" then return end
-	local ok = false
-	if setclipboard then
-		ok = pcall(setclipboard, text)
-	end
-	CopyAllBtn.Text = ok and "Copied All!" or "No Clip"
-	task.delay(1.2, function()
-		if CopyAllBtn and CopyAllBtn.Parent then
-			CopyAllBtn.Text = "Copy All"
-		end
-	end)
-end)
-
-ClearBtn.MouseButton1Click:Connect(function()
-	table.clear(logs)
-	refreshLogsUI()
-end)
-
-VMinBtn.MouseButton1Click:Connect(function()
-	viewerMin = not viewerMin
-	VMinBtn.Text = viewerMin and "+" or "-"
-	LogScroll.Visible = not viewerMin
-	Viewer.Size = UDim2.new(0, VIEW_W, 0, viewerMin and VIEW_MIN_H or VIEW_H)
-end)
-
--- ==========================================
--- 3. SCAN FUNCTIONS
--- ==========================================
-local function isChatName(n)
-	local low = n:lower()
-	return low:find("chat") or low:find("bubble") or low:find("textchat") or low:find("experiencechat")
-end
-
-local function doScanUI()
-	if not state.spyEnabled then
-		pushLog("SYS", "Spy OFF", "Nyalakan Spy ON di Controller terlebih dahulu.")
-		refreshLogsUI()
-		return
-	end
-
-	local count = 0
-	local roots = {}
-	if PlayerGui then table.insert(roots, PlayerGui) end
-	table.insert(roots, CoreGui)
-
-	for _, root in ipairs(roots) do
-		for _, gui in ipairs(root:GetChildren()) do
-			if gui:IsA("ScreenGui") and not gui.Name:match("^EZDaySpy") then
-				if not (state.skipChat and isChatName(gui.Name)) then
-					if state.includeHidden or gui.Enabled then
-						for _, obj in ipairs(gui:GetDescendants()) do
-							if obj:IsA("GuiObject") and (state.includeHidden or obj.Visible) then
-								if not (state.skipChat and isChatName(obj.Name)) then
-									if count < state.maxScanPerType then
-										count += 1
-										local extraText = ""
-										if obj:IsA("TextLabel") or obj:IsA("TextButton") or obj:IsA("TextBox") then
-											extraText = "\nText: " .. tostring(obj.Text)
-										end
-										local detail = string.format(
-											"Class: %s\nName: %s\nPath: %s\nVisible: %s\nPosition: (%d, %d)\nSize: (%d, %d)%s",
-											obj.ClassName,
-											obj.Name,
-											obj:GetFullName(),
-											tostring(obj.Visible),
-											math.floor(obj.AbsolutePosition.X),
-											math.floor(obj.AbsolutePosition.Y),
-											math.floor(obj.AbsoluteSize.X),
-											math.floor(obj.AbsoluteSize.Y),
-											extraText
-										)
-										pushLog("UI", obj.Name .. " [" .. obj.ClassName .. "]", detail)
-									end
-								end
-							end
+local function findReelBar()
+	for _, gui in ipairs(PlayerGui:GetChildren()) do
+		if gui:IsA("ScreenGui") and gui.Enabled and gui.Name ~= "EZDayAutoFishGui" then
+			for _, frame in ipairs(gui:GetDescendants()) do
+				if frame:IsA("GuiObject") and frame.Visible and frame.AbsoluteSize.X >= 130 and frame.AbsoluteSize.Y <= 120 then
+					local parts = {}
+					for _, ch in ipairs(frame:GetDescendants()) do
+						if ch:IsA("GuiObject") and ch.Visible and ch ~= frame and ch.AbsoluteSize.X > 5 then
+							table.insert(parts, ch)
 						end
+					end
+					if #parts >= 2 then
+						table.sort(parts, function(a, b)
+							return a.AbsoluteSize.X > b.AbsoluteSize.X
+						end)
+						-- Asumsi zona target lebih lebar dari pointer/bar penunjuk
+						return frame, parts[1], parts[#parts]
 					end
 				end
 			end
 		end
 	end
-
-	pushLog("SYS", "Scan UI Selesai", "Tercatat " .. tostring(count) .. " item UI ke logs.")
-	refreshLogsUI()
+	return nil, nil, nil
 end
 
-local function doScanRemotes()
-	if not state.spyEnabled then
-		pushLog("SYS", "Spy OFF", "Nyalakan Spy ON di Controller terlebih dahulu.")
-		refreshLogsUI()
-		return
-	end
-
-	local count = 0
-	local containers = {ReplicatedStorage}
-	if LocalPlayer then table.insert(containers, LocalPlayer) end
-
-	for _, c in ipairs(containers) do
-		for _, obj in ipairs(c:GetDescendants()) do
-			if obj:IsA("RemoteEvent") or obj:IsA("RemoteFunction") or obj:IsA("BindableEvent") or obj:IsA("BindableFunction") then
-				if count < state.maxScanPerType then
-					count += 1
-					local path = obj:GetFullName()
-					local fullExpr = path:match("^game%.") and path or ("game." .. path)
-					local methodHint = obj:IsA("RemoteFunction") and "InvokeServer()" or "FireServer()"
-					local detail = string.format(
-						"Class: %s\nName: %s\nPath: %s\nSample Call:\n%s:%s",
-						obj.ClassName,
-						obj.Name,
-						path,
-						fullExpr,
-						methodHint
-					)
-					pushLog("REMOTE", obj.Name .. " [" .. obj.ClassName .. "]", detail)
+local function findFishButton()
+	for _, gui in ipairs(PlayerGui:GetChildren()) do
+		if gui:IsA("ScreenGui") and gui.Enabled and gui.Name ~= "EZDayAutoFishGui" then
+			for _, obj in ipairs(gui:GetDescendants()) do
+				if (obj:IsA("TextButton") or obj:IsA("ImageButton")) and obj.Visible then
+					local n = obj.Name:lower()
+					local t = obj:IsA("TextButton") and obj.Text:lower() or ""
+					if n:find("fish") or n:find("cast") or t == "fish" or t:find("fish") or t:find("cast") then
+						return obj
+					end
 				end
 			end
 		end
 	end
-
-	pushLog("SYS", "Scan Remotes Selesai", "Tercatat " .. tostring(count) .. " remote ke logs.")
-	refreshLogsUI()
+	return nil
 end
 
-local function doScanAll()
-	if not state.spyEnabled then
-		pushLog("SYS", "Spy OFF", "Nyalakan Spy ON di Controller terlebih dahulu.")
-		refreshLogsUI()
-		return
+local loopThread = task.spawn(function()
+	while active and Gui.Parent do
+		if state.autoFish then
+			local closeBtn = findPopupClose()
+			if closeBtn then
+				setHold(false)
+				setStatus("Tutup popup: " .. closeBtn.Name)
+				clickGui(closeBtn)
+				task.wait(0.5)
+			else
+				local reelFrame, targetZone, pointer = findReelBar()
+				if reelFrame and targetZone and pointer then
+					setStatus("Reeling (" .. targetZone.Name .. ")")
+					local zoneMid = targetZone.AbsolutePosition.X + (targetZone.AbsoluteSize.X * 0.5)
+					local ptrMid = pointer.AbsolutePosition.X + (pointer.AbsoluteSize.X * 0.5)
+					setHold(ptrMid < zoneMid)
+					RunService.Heartbeat:Wait()
+				else
+					setHold(false)
+					local fishBtn = findFishButton()
+					if fishBtn then
+						setStatus("Klik Fish: " .. fishBtn.Name)
+						clickGui(fishBtn)
+						task.wait(1.3)
+					else
+						setStatus("Menunggu UI Fish / dekat air")
+						task.wait(0.25)
+					end
+				end
+			end
+		else
+			setHold(false)
+			task.wait(0.25)
+		end
 	end
-	doScanUI()
-	doScanRemotes()
+	setHold(false)
+end)
+
+idledConn = LocalPlayer.Idled:Connect(function()
+	if active and state.antiAfk then
+		pulseAntiAfk()
+	end
+end)
+
+local function cleanup()
+	active = false
+	setHold(false)
+	pcall(task.cancel, loopThread)
+	if idledConn then
+		idledConn:Disconnect()
+		idledConn = nil
+	end
+	if Gui and Gui.Parent then
+		Gui:Destroy()
+	end
 end
 
--- ==========================================
--- 4. CONTROLLER WINDOW
--- ==========================================
-local CtrlGui = Instance.new("ScreenGui")
-CtrlGui.Name = "EZDaySpyController"
-CtrlGui.ResetOnSpawn = false
-CtrlGui.DisplayOrder = 1000000
-CtrlGui.IgnoreGuiInset = true
-safeParent(CtrlGui)
-
-local CTRL_W, CTRL_H, CTRL_MIN_H = 236, 242, 34
-local ctrlMin = false
-
-local Ctrl = Instance.new("Frame")
-Ctrl.Size = UDim2.new(0, CTRL_W, 0, CTRL_H)
-Ctrl.Position = UDim2.new(0.04, 0, 0.16, 0)
-Ctrl.BackgroundColor3 = Color3.fromRGB(15, 17, 23)
-Ctrl.BorderSizePixel = 0
-Ctrl.Active = true
-Ctrl.Draggable = true
-Ctrl.ClipsDescendants = true
-Ctrl.Parent = CtrlGui
-round(Ctrl, 10)
-stroke(Ctrl, Color3.fromRGB(48, 56, 76), 1.2)
-
-local CHeader = Instance.new("Frame")
-CHeader.Size = UDim2.new(1, 0, 0, 34)
-CHeader.BackgroundColor3 = Color3.fromRGB(22, 26, 36)
-CHeader.BorderSizePixel = 0
-CHeader.Parent = Ctrl
-round(CHeader, 10)
-
-local CTitle = Instance.new("TextLabel")
-CTitle.Size = UDim2.new(1, -68, 1, 0)
-CTitle.Position = UDim2.new(0, 10, 0, 0)
-CTitle.BackgroundTransparency = 1
-CTitle.Text = "Spy Controller"
-CTitle.TextColor3 = Color3.fromRGB(242, 246, 255)
-CTitle.Font = Enum.Font.GothamBold
-CTitle.TextSize = 12
-CTitle.TextXAlignment = Enum.TextXAlignment.Left
-CTitle.Parent = CHeader
-
-local CMinBtn = Instance.new("TextButton")
-CMinBtn.Size = UDim2.new(0, 24, 0, 24)
-CMinBtn.Position = UDim2.new(1, -56, 0.5, -12)
-CMinBtn.BackgroundColor3 = Color3.fromRGB(45, 52, 70)
-CMinBtn.Text = "-"
-CMinBtn.TextColor3 = Color3.fromRGB(235, 240, 252)
-CMinBtn.Font = Enum.Font.GothamBold
-CMinBtn.TextSize = 14
-CMinBtn.AutoButtonColor = false
-CMinBtn.Parent = CHeader
-round(CMinBtn, 6)
-
-local CExit = Instance.new("TextButton")
-CExit.Size = UDim2.new(0, 24, 0, 24)
-CExit.Position = UDim2.new(1, -28, 0.5, -12)
-CExit.BackgroundColor3 = Color3.fromRGB(185, 55, 65)
-CExit.Text = "X"
-CExit.TextColor3 = Color3.fromRGB(255, 255, 255)
-CExit.Font = Enum.Font.GothamBold
-CExit.TextSize = 11
-CExit.AutoButtonColor = false
-CExit.Parent = CHeader
-round(CExit, 6)
-
-local ctrlButtons = {}
-
-local function makeCtrlBtn(text, yPos, bgColor, onClick)
-	local b = Instance.new("TextButton")
-	b.Size = UDim2.new(1, -16, 0, 28)
-	b.Position = UDim2.new(0, 8, 0, yPos)
-	b.BackgroundColor3 = bgColor
-	b.Text = text
-	b.TextColor3 = Color3.fromRGB(255, 255, 255)
-	b.Font = Enum.Font.GothamBold
-	b.TextSize = 11
-	b.AutoButtonColor = false
-	b.Parent = Ctrl
-	round(b, 7)
-	b.MouseButton1Click:Connect(onClick)
-	table.insert(ctrlButtons, b)
-	return b
-end
-
-local SpyToggleBtn = makeCtrlBtn("Spy: OFF (Idle)", 42, Color3.fromRGB(68, 74, 92), function() end)
-SpyToggleBtn.MouseButton1Click:Connect(function()
-	state.spyEnabled = not state.spyEnabled
-	if state.spyEnabled then
-		SpyToggleBtn.Text = "Spy: ON (Active)"
-		SpyToggleBtn.BackgroundColor3 = Color3.fromRGB(46, 184, 114)
-		pushLog("SYS", "Spy Diaktifkan", "Siap scan UI / Remotes atau tangkap activity.")
-	else
-		SpyToggleBtn.Text = "Spy: OFF (Idle)"
-		SpyToggleBtn.BackgroundColor3 = Color3.fromRGB(68, 74, 92)
-		pushLog("SYS", "Spy Dimatikan", "Mode idle, tidak melakukan scan/log otomatis.")
-	end
-	refreshLogsUI()
-end)
-
-makeCtrlBtn("Scan UI", 76, Color3.fromRGB(36, 98, 186), doScanUI)
-makeCtrlBtn("Scan Remotes", 110, Color3.fromRGB(36, 98, 186), doScanRemotes)
-makeCtrlBtn("Scan All (UI + Remotes)", 144, Color3.fromRGB(78, 64, 188), doScanAll)
-
-local ChatToggleBtn = makeCtrlBtn("Skip Chat: ON", 178, Color3.fromRGB(28, 34, 48), function() end)
-ChatToggleBtn.MouseButton1Click:Connect(function()
-	state.skipChat = not state.skipChat
-	ChatToggleBtn.Text = state.skipChat and "Skip Chat: ON" or "Skip Chat: OFF"
-	ChatToggleBtn.BackgroundColor3 = state.skipChat and Color3.fromRGB(28, 34, 48) or Color3.fromRGB(140, 82, 32)
-end)
-
-local ViewerToggleBtn = makeCtrlBtn("Log Window: Shown", 210, Color3.fromRGB(28, 34, 48), function() end)
-ViewerToggleBtn.Size = UDim2.new(1, -16, 0, 24)
-ViewerToggleBtn.MouseButton1Click:Connect(function()
-	viewerVisible = not viewerVisible
-	Viewer.Visible = viewerVisible
-	ViewerToggleBtn.Text = viewerVisible and "Log Window: Shown" or "Log Window: Hidden"
-end)
-Ctrl.Size = UDim2.new(0, CTRL_W, 0, CTRL_H)
-
-CMinBtn.MouseButton1Click:Connect(function()
-	ctrlMin = not ctrlMin
-	CMinBtn.Text = ctrlMin and "+" or "-"
-	for _, b in ipairs(ctrlButtons) do
-		b.Visible = not ctrlMin
-	end
-	Ctrl.Size = UDim2.new(0, CTRL_W, 0, ctrlMin and CTRL_MIN_H or CTRL_H)
-end)
-
-CExit.MouseButton1Click:Connect(function()
-	state.spyEnabled = false
-	pcall(function()
-		if logServiceConn then logServiceConn:Disconnect() end
-	end)
-	CtrlGui:Destroy()
-	ViewerGui:Destroy()
-	PopupGui:Destroy()
-end)
-
-refreshLogsUI()
+CloseBtn.MouseButton1Click:Connect(cleanup)
+getgenv().EZDayFishCleanup = cleanup
