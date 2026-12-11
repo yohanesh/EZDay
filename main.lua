@@ -1,4 +1,4 @@
--- EZDay Spy v3.4 | Complete Script (Draggable + Tap-to-Restore Icons + Auto-To-Logs + Popup Detail)
+-- EZDay Spy v3.5 | Simple Header Minimize + Auto-To-Logs + Popup Detail
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local LogService = game:GetService("LogService")
@@ -14,11 +14,10 @@ local function safeParent(gui)
 	end
 end
 
--- Bersihkan instance lama jika re-execute
 for _, root in ipairs({CoreGui, PlayerGui}) do
 	if root then
 		pcall(function()
-			for _, name in ipairs({"EZDaySpyController", "EZDaySpyViewer", "EZDaySpyPopup", "EZDaySpyMinIcons"}) do
+			for _, name in ipairs({"EZDaySpyController", "EZDaySpyViewer", "EZDaySpyPopup"}) do
 				local old = root:FindFirstChild(name)
 				if old then old:Destroy() end
 			end
@@ -42,79 +41,6 @@ local function stroke(parent, color, thick)
 	return s
 end
 
--- Ikon bawaan murni UI native (spy lens / log lines / gear ring)
-local function buildNativeIcon(parent, kind)
-	local holder = Instance.new("Frame")
-	holder.Size = UDim2.new(1, 0, 1, 0)
-	holder.BackgroundTransparency = 1
-	holder.Parent = parent
-
-	if kind == "spy" then
-		local ring = Instance.new("Frame")
-		ring.Size = UDim2.new(0, 16, 0, 16)
-		ring.Position = UDim2.new(0, 8, 0, 8)
-		ring.BackgroundTransparency = 1
-		ring.Parent = holder
-		round(ring, 8)
-		stroke(ring, Color3.fromRGB(70, 220, 145), 2.2)
-
-		local pupil = Instance.new("Frame")
-		pupil.Size = UDim2.new(0, 6, 0, 6)
-		pupil.Position = UDim2.new(0.5, -3, 0.5, -3)
-		pupil.BackgroundColor3 = Color3.fromRGB(250, 210, 65)
-		pupil.BorderSizePixel = 0
-		pupil.Parent = ring
-		round(pupil, 3)
-
-		local handle = Instance.new("Frame")
-		handle.Size = UDim2.new(0, 8, 0, 3)
-		handle.Position = UDim2.new(0, 22, 0, 24)
-		handle.Rotation = 45
-		handle.BackgroundColor3 = Color3.fromRGB(235, 242, 255)
-		handle.BorderSizePixel = 0
-		handle.Parent = holder
-		round(handle, 2)
-	elseif kind == "gear" then
-		local outer = Instance.new("Frame")
-		outer.Size = UDim2.new(0, 18, 0, 18)
-		outer.Position = UDim2.new(0.5, -9, 0.5, -9)
-		outer.BackgroundTransparency = 1
-		outer.Parent = holder
-		round(outer, 9)
-		stroke(outer, Color3.fromRGB(165, 130, 250), 2.4)
-
-		local inner = Instance.new("Frame")
-		inner.Size = UDim2.new(0, 6, 0, 6)
-		inner.Position = UDim2.new(0.5, -3, 0.5, -3)
-		inner.BackgroundColor3 = Color3.fromRGB(95, 175, 255)
-		inner.BorderSizePixel = 0
-		inner.Parent = holder
-		round(inner, 3)
-	else
-		local doc = Instance.new("Frame")
-		doc.Size = UDim2.new(0, 18, 0, 22)
-		doc.Position = UDim2.new(0.5, -9, 0.5, -11)
-		doc.BackgroundColor3 = Color3.fromRGB(28, 34, 48)
-		doc.BorderSizePixel = 0
-		doc.Parent = holder
-		round(doc, 3)
-		stroke(doc, Color3.fromRGB(115, 195, 255), 1.5)
-
-		for idx, yOff in ipairs({5, 10, 15}) do
-			local line = Instance.new("Frame")
-			line.Size = UDim2.new(0, (idx == 3) and 7 or 10, 0, 2)
-			line.Position = UDim2.new(0, 4, 0, yOff)
-			line.BackgroundColor3 = Color3.fromRGB(220, 232, 252)
-			line.BorderSizePixel = 0
-			line.Parent = doc
-			round(line, 1)
-		end
-	end
-
-	return holder
-end
-
--- State utama
 local state = {
 	spyEnabled = false,
 	skipChat = true,
@@ -125,7 +51,6 @@ local state = {
 local logs = {}
 local MAX_LOGS = 400
 local viewerVisible = true
-local popupVisible = false
 
 local function formatValue(val, indent)
 	indent = indent or 0
@@ -229,87 +154,6 @@ pcall(function()
 end)
 
 -- ==========================================
--- FLOATING MINIMIZE ICONS GUI
--- ==========================================
-local MinIconGui = Instance.new("ScreenGui")
-MinIconGui.Name = "EZDaySpyMinIcons"
-MinIconGui.ResetOnSpawn = false
-MinIconGui.DisplayOrder = 1000005
-MinIconGui.IgnoreGuiInset = true
-safeParent(MinIconGui)
-
-local function makeFloatingIcon(xPos, yPos, kind, accentColor, onRestore)
-	local iconBtn = Instance.new("TextButton")
-	iconBtn.Size = UDim2.new(0, 46, 0, 46)
-	iconBtn.Position = UDim2.new(0, xPos, 0, yPos)
-	iconBtn.BackgroundColor3 = Color3.fromRGB(18, 21, 30)
-	iconBtn.Text = ""
-	iconBtn.AutoButtonColor = false
-	iconBtn.Active = true
-	iconBtn.Draggable = false
-	iconBtn.Visible = false
-	iconBtn.Parent = MinIconGui
-	round(iconBtn, 12)
-	stroke(iconBtn, accentColor, 1.8)
-
-	pcall(function()
-		buildNativeIcon(iconBtn, kind)
-	end)
-
-	local dragging = false
-	local dragInput = nil
-	local dragStart = Vector3.zero
-	local startFramePos = iconBtn.Position
-	local totalMoved = 0
-
-	iconBtn.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			dragging = true
-			dragInput = input
-			dragStart = input.Position
-			startFramePos = iconBtn.Position
-			totalMoved = 0
-
-			input.Changed:Connect(function()
-				if input.UserInputState == Enum.UserInputState.End then
-					if dragInput == input then
-						local wasTap = totalMoved <= 10
-						dragging = false
-						dragInput = nil
-						totalMoved = 0
-						if wasTap and iconBtn.Visible then
-							iconBtn.Visible = false
-							pcall(onRestore)
-						end
-					end
-				end
-			end)
-		end
-	end)
-
-	iconBtn.InputChanged:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-			if dragging and input == dragInput then
-				local delta = input.Position - dragStart
-				totalMoved = math.max(totalMoved, delta.Magnitude)
-				iconBtn.Position = UDim2.new(
-					startFramePos.X.Scale,
-					startFramePos.X.Offset + delta.X,
-					startFramePos.Y.Scale,
-					startFramePos.Y.Offset + delta.Y
-				)
-			end
-		end
-	end)
-
-	return iconBtn
-end
-
-local CtrlFloatIcon
-local ViewerFloatIcon
-local PopupFloatIcon
-
--- ==========================================
 -- 1. POPUP DETAIL LOG
 -- ==========================================
 local PopupGui = Instance.new("ScreenGui")
@@ -319,13 +163,17 @@ PopupGui.DisplayOrder = 1000001
 PopupGui.IgnoreGuiInset = true
 safeParent(PopupGui)
 
+local POPUP_W, POPUP_H, POPUP_MIN_H = 360, 235, 36
+local popupMin = false
+
 local PopupFrame = Instance.new("Frame")
-PopupFrame.Size = UDim2.new(0, 360, 0, 235)
+PopupFrame.Size = UDim2.new(0, POPUP_W, 0, POPUP_H)
 PopupFrame.Position = UDim2.new(0.5, -180, 0.5, -117)
 PopupFrame.BackgroundColor3 = Color3.fromRGB(16, 19, 27)
 PopupFrame.BorderSizePixel = 0
 PopupFrame.Active = true
 PopupFrame.Draggable = true
+PopupFrame.ClipsDescendants = true
 PopupFrame.Visible = false
 PopupFrame.Parent = PopupGui
 round(PopupFrame, 10)
@@ -415,6 +263,13 @@ PopupDetailBox.Parent = PopupScroll
 
 local currentPopupText = ""
 
+local function setPopupMinimized(flag)
+	popupMin = flag
+	PopupMinBtn.Text = popupMin and "+" or "-"
+	PopupScroll.Visible = not popupMin
+	PopupFrame.Size = UDim2.new(0, POPUP_W, 0, popupMin and POPUP_MIN_H or POPUP_H)
+end
+
 local function openPopup(entry)
 	PopupGui.Enabled = true
 	PopupTitle.Text = string.format("[%s] %s (%s)", entry.category, entry.title, entry.time)
@@ -422,9 +277,8 @@ local function openPopup(entry)
 	PopupDetailBox.Text = entry.detail
 	PopupCopyBtn.Text = "Copy"
 	PopupCopyBtn.BackgroundColor3 = Color3.fromRGB(46, 184, 114)
-	popupVisible = true
+	setPopupMinimized(false)
 	PopupFrame.Visible = true
-	if PopupFloatIcon then PopupFloatIcon.Visible = false end
 end
 
 PopupCopyBtn.MouseButton1Click:Connect(function()
@@ -442,14 +296,11 @@ PopupCopyBtn.MouseButton1Click:Connect(function()
 end)
 
 PopupMinBtn.MouseButton1Click:Connect(function()
-	PopupFrame.Visible = false
-	if PopupFloatIcon then PopupFloatIcon.Visible = true end
+	setPopupMinimized(not popupMin)
 end)
 
 PopupCloseBtn.MouseButton1Click:Connect(function()
-	popupVisible = false
 	PopupFrame.Visible = false
-	if PopupFloatIcon then PopupFloatIcon.Visible = false end
 end)
 
 -- ==========================================
@@ -462,8 +313,11 @@ ViewerGui.DisplayOrder = 999999
 ViewerGui.IgnoreGuiInset = true
 safeParent(ViewerGui)
 
+local VIEW_W, VIEW_H, VIEW_MIN_H = 340, 230, 34
+local viewerMin = false
+
 local Viewer = Instance.new("Frame")
-Viewer.Size = UDim2.new(0, 340, 0, 230)
+Viewer.Size = UDim2.new(0, VIEW_W, 0, VIEW_H)
 Viewer.Position = UDim2.new(0.42, 0, 0.16, 0)
 Viewer.BackgroundColor3 = Color3.fromRGB(15, 17, 23)
 Viewer.BorderSizePixel = 0
@@ -609,13 +463,11 @@ ClearBtn.MouseButton1Click:Connect(function()
 	refreshLogsUI()
 end)
 
-local ViewerToggleBtn
-
 VMinBtn.MouseButton1Click:Connect(function()
-	viewerVisible = false
-	Viewer.Visible = false
-	if ViewerFloatIcon then ViewerFloatIcon.Visible = true end
-	if ViewerToggleBtn then ViewerToggleBtn.Text = "Log Window: Hidden" end
+	viewerMin = not viewerMin
+	VMinBtn.Text = viewerMin and "+" or "-"
+	LogScroll.Visible = not viewerMin
+	Viewer.Size = UDim2.new(0, VIEW_W, 0, viewerMin and VIEW_MIN_H or VIEW_H)
 end)
 
 -- ==========================================
@@ -733,4 +585,137 @@ local CtrlGui = Instance.new("ScreenGui")
 CtrlGui.Name = "EZDaySpyController"
 CtrlGui.ResetOnSpawn = false
 CtrlGui.DisplayOrder = 1000000
-CtrlGui.IgnoreGui
+CtrlGui.IgnoreGuiInset = true
+safeParent(CtrlGui)
+
+local CTRL_W, CTRL_H, CTRL_MIN_H = 236, 242, 34
+local ctrlMin = false
+
+local Ctrl = Instance.new("Frame")
+Ctrl.Size = UDim2.new(0, CTRL_W, 0, CTRL_H)
+Ctrl.Position = UDim2.new(0.04, 0, 0.16, 0)
+Ctrl.BackgroundColor3 = Color3.fromRGB(15, 17, 23)
+Ctrl.BorderSizePixel = 0
+Ctrl.Active = true
+Ctrl.Draggable = true
+Ctrl.ClipsDescendants = true
+Ctrl.Parent = CtrlGui
+round(Ctrl, 10)
+stroke(Ctrl, Color3.fromRGB(48, 56, 76), 1.2)
+
+local CHeader = Instance.new("Frame")
+CHeader.Size = UDim2.new(1, 0, 0, 34)
+CHeader.BackgroundColor3 = Color3.fromRGB(22, 26, 36)
+CHeader.BorderSizePixel = 0
+CHeader.Parent = Ctrl
+round(CHeader, 10)
+
+local CTitle = Instance.new("TextLabel")
+CTitle.Size = UDim2.new(1, -68, 1, 0)
+CTitle.Position = UDim2.new(0, 10, 0, 0)
+CTitle.BackgroundTransparency = 1
+CTitle.Text = "Spy Controller"
+CTitle.TextColor3 = Color3.fromRGB(242, 246, 255)
+CTitle.Font = Enum.Font.GothamBold
+CTitle.TextSize = 12
+CTitle.TextXAlignment = Enum.TextXAlignment.Left
+CTitle.Parent = CHeader
+
+local CMinBtn = Instance.new("TextButton")
+CMinBtn.Size = UDim2.new(0, 24, 0, 24)
+CMinBtn.Position = UDim2.new(1, -56, 0.5, -12)
+CMinBtn.BackgroundColor3 = Color3.fromRGB(45, 52, 70)
+CMinBtn.Text = "-"
+CMinBtn.TextColor3 = Color3.fromRGB(235, 240, 252)
+CMinBtn.Font = Enum.Font.GothamBold
+CMinBtn.TextSize = 14
+CMinBtn.AutoButtonColor = false
+CMinBtn.Parent = CHeader
+round(CMinBtn, 6)
+
+local CExit = Instance.new("TextButton")
+CExit.Size = UDim2.new(0, 24, 0, 24)
+CExit.Position = UDim2.new(1, -28, 0.5, -12)
+CExit.BackgroundColor3 = Color3.fromRGB(185, 55, 65)
+CExit.Text = "X"
+CExit.TextColor3 = Color3.fromRGB(255, 255, 255)
+CExit.Font = Enum.Font.GothamBold
+CExit.TextSize = 11
+CExit.AutoButtonColor = false
+CExit.Parent = CHeader
+round(CExit, 6)
+
+local ctrlButtons = {}
+
+local function makeCtrlBtn(text, yPos, bgColor, onClick)
+	local b = Instance.new("TextButton")
+	b.Size = UDim2.new(1, -16, 0, 28)
+	b.Position = UDim2.new(0, 8, 0, yPos)
+	b.BackgroundColor3 = bgColor
+	b.Text = text
+	b.TextColor3 = Color3.fromRGB(255, 255, 255)
+	b.Font = Enum.Font.GothamBold
+	b.TextSize = 11
+	b.AutoButtonColor = false
+	b.Parent = Ctrl
+	round(b, 7)
+	b.MouseButton1Click:Connect(onClick)
+	table.insert(ctrlButtons, b)
+	return b
+end
+
+local SpyToggleBtn = makeCtrlBtn("Spy: OFF (Idle)", 42, Color3.fromRGB(68, 74, 92), function() end)
+SpyToggleBtn.MouseButton1Click:Connect(function()
+	state.spyEnabled = not state.spyEnabled
+	if state.spyEnabled then
+		SpyToggleBtn.Text = "Spy: ON (Active)"
+		SpyToggleBtn.BackgroundColor3 = Color3.fromRGB(46, 184, 114)
+		pushLog("SYS", "Spy Diaktifkan", "Siap scan UI / Remotes atau tangkap activity.")
+	else
+		SpyToggleBtn.Text = "Spy: OFF (Idle)"
+		SpyToggleBtn.BackgroundColor3 = Color3.fromRGB(68, 74, 92)
+		pushLog("SYS", "Spy Dimatikan", "Mode idle, tidak melakukan scan/log otomatis.")
+	end
+	refreshLogsUI()
+end)
+
+makeCtrlBtn("Scan UI", 76, Color3.fromRGB(36, 98, 186), doScanUI)
+makeCtrlBtn("Scan Remotes", 110, Color3.fromRGB(36, 98, 186), doScanRemotes)
+makeCtrlBtn("Scan All (UI + Remotes)", 144, Color3.fromRGB(78, 64, 188), doScanAll)
+
+local ChatToggleBtn = makeCtrlBtn("Skip Chat: ON", 178, Color3.fromRGB(28, 34, 48), function() end)
+ChatToggleBtn.MouseButton1Click:Connect(function()
+	state.skipChat = not state.skipChat
+	ChatToggleBtn.Text = state.skipChat and "Skip Chat: ON" or "Skip Chat: OFF"
+	ChatToggleBtn.BackgroundColor3 = state.skipChat and Color3.fromRGB(28, 34, 48) or Color3.fromRGB(140, 82, 32)
+end)
+
+local ViewerToggleBtn = makeCtrlBtn("Log Window: Shown", 210, Color3.fromRGB(28, 34, 48), function() end)
+ViewerToggleBtn.Size = UDim2.new(1, -16, 0, 24)
+ViewerToggleBtn.MouseButton1Click:Connect(function()
+	viewerVisible = not viewerVisible
+	Viewer.Visible = viewerVisible
+	ViewerToggleBtn.Text = viewerVisible and "Log Window: Shown" or "Log Window: Hidden"
+end)
+Ctrl.Size = UDim2.new(0, CTRL_W, 0, CTRL_H)
+
+CMinBtn.MouseButton1Click:Connect(function()
+	ctrlMin = not ctrlMin
+	CMinBtn.Text = ctrlMin and "+" or "-"
+	for _, b in ipairs(ctrlButtons) do
+		b.Visible = not ctrlMin
+	end
+	Ctrl.Size = UDim2.new(0, CTRL_W, 0, ctrlMin and CTRL_MIN_H or CTRL_H)
+end)
+
+CExit.MouseButton1Click:Connect(function()
+	state.spyEnabled = false
+	pcall(function()
+		if logServiceConn then logServiceConn:Disconnect() end
+	end)
+	CtrlGui:Destroy()
+	ViewerGui:Destroy()
+	PopupGui:Destroy()
+end)
+
+refreshLogsUI()
