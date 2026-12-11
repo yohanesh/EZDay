@@ -1,4 +1,4 @@
--- EZDay Spy v2 (Anti-Lag, Skip Chat, Auto UI/Remote Log, Easy Copy)
+-- EZDay Spy v2.1 (Copy All Logs + Anti-Lag + Skip Chat)
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local LogService = game:GetService("LogService")
@@ -66,6 +66,17 @@ local function addLog(source, msg)
 	end
 end
 
+local function buildAllLogsText()
+	if #logs == 0 then
+		return ""
+	end
+	local lines = table.create(#logs)
+	for i, entry in ipairs(logs) do
+		lines[i] = string.format("[%s][%s] %s", entry.time, entry.source, entry.msg)
+	end
+	return table.concat(lines, "\n")
+end
+
 local logConn = LogService.MessageOut:Connect(function(message, msgType)
 	local tag = "OUT"
 	if msgType == Enum.MessageType.MessageWarning then
@@ -102,7 +113,7 @@ local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -96, 1, 0)
 Title.Position = UDim2.new(0, 10, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "EZDay Spy v2"
+Title.Text = "EZDay Spy v2.1"
 Title.TextColor3 = Color3.fromRGB(242, 246, 255)
 Title.Font = Enum.Font.GothamBold
 Title.TextSize = 13
@@ -158,7 +169,7 @@ round(InfoCard, 7)
 stroke(InfoCard, Color3.fromRGB(38, 44, 60), 1)
 
 local InfoBox = Instance.new("TextBox")
-InfoBox.Size = UDim2.new(1, -82, 1, -8)
+InfoBox.Size = UDim2.new(1, -86, 1, -8)
 InfoBox.Position = UDim2.new(0, 8, 0, 4)
 InfoBox.BackgroundTransparency = 1
 InfoBox.Text = "Tap item di bawah lalu tekan Copy."
@@ -171,8 +182,8 @@ InfoBox.TextEditable = false
 InfoBox.Parent = InfoCard
 
 local CopyBtn = Instance.new("TextButton")
-CopyBtn.Size = UDim2.new(0, 66, 0, 34)
-CopyBtn.Position = UDim2.new(1, -72, 0.5, -17)
+CopyBtn.Size = UDim2.new(0, 72, 0, 34)
+CopyBtn.Position = UDim2.new(1, -78, 0.5, -17)
 CopyBtn.BackgroundColor3 = Color3.fromRGB(56, 120, 220)
 CopyBtn.Text = "Copy"
 CopyBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -182,7 +193,7 @@ CopyBtn.AutoButtonColor = false
 CopyBtn.Parent = InfoCard
 round(CopyBtn, 6)
 
--- Sub-controls (Mode UI / Skip Chat / Clear Log)
+-- Sub-controls
 local SubBar = Instance.new("Frame")
 SubBar.Size = UDim2.new(1, -16, 0, 24)
 SubBar.Position = UDim2.new(0, 8, 0, 134)
@@ -239,26 +250,33 @@ Highlight.Visible = false
 Highlight.ZIndex = 9999999
 Highlight.Parent = ScreenGui
 
-local function doCopy(text)
-	if not text or text == "" then return end
-	selectedCopyText = text
+local function doCopy(text, countLabel)
+	if not text or text == "" then
+		InfoBox.Text = "Tidak ada data untuk di-copy."
+		return
+	end
 	InfoBox.Text = text
 	local copied = false
 	if setclipboard then
 		copied = pcall(setclipboard, text)
 	end
-	CopyBtn.Text = copied and "Copied!" or "Selected"
+	CopyBtn.Text = copied and (countLabel or "Copied!") or "Selected"
 	CopyBtn.BackgroundColor3 = copied and Color3.fromRGB(46, 184, 114) or Color3.fromRGB(95, 115, 160)
-	task.delay(1.2, function()
+	task.delay(1.3, function()
 		if CopyBtn and CopyBtn.Parent then
-			CopyBtn.Text = "Copy"
+			CopyBtn.Text = (currentTab == "Logs") and "Copy All" or "Copy"
 			CopyBtn.BackgroundColor3 = Color3.fromRGB(56, 120, 220)
 		end
 	end)
 end
 
 CopyBtn.MouseButton1Click:Connect(function()
-	doCopy(selectedCopyText ~= "" and selectedCopyText or InfoBox.Text)
+	if currentTab == "Logs" then
+		local allText = buildAllLogsText()
+		doCopy(allText, "Copied " .. tostring(#logs))
+	else
+		doCopy(selectedCopyText ~= "" and selectedCopyText or InfoBox.Text, "Copied!")
+	end
 end)
 
 local function isChatGui(nameStr)
@@ -431,22 +449,25 @@ local function renderLogs()
 		end)
 	end
 
-	InfoBox.Text = "Logs tersimpan: " .. tostring(#logs) .. " (UI, Remote, Console)."
+	InfoBox.Text = "Logs: " .. tostring(#logs) .. " baris. Tap 'Copy All' buat salin semua."
 	finalizeCanvas()
 end
 
 local function refreshCurrentTab()
 	if currentTab == "UI" then
+		CopyBtn.Text = "Copy"
 		ModeBtn.Text = showHiddenUI and "UI: Include Hidden" or "UI: Visible Only"
 		ExtraBtn.Text = skipChatUI and "Skip Chat: ON" or "Skip Chat: OFF"
 		ExtraBtn.TextColor3 = skipChatUI and Color3.fromRGB(110, 220, 160) or Color3.fromRGB(248, 165, 115)
 		scanUI()
 	elseif currentTab == "Remotes" then
+		CopyBtn.Text = "Copy"
 		ModeBtn.Text = "Scan All Remotes"
 		ExtraBtn.Text = "Log Remotes: Auto"
 		ExtraBtn.TextColor3 = Color3.fromRGB(130, 215, 255)
 		scanRemotes()
 	else
+		CopyBtn.Text = "Copy All"
 		ModeBtn.Text = "Refresh Logs"
 		ExtraBtn.Text = "Clear Logs (2x)"
 		ExtraBtn.TextColor3 = Color3.fromRGB(248, 113, 113)
@@ -519,5 +540,5 @@ ExitBtn.MouseButton1Click:Connect(function()
 	ScreenGui:Destroy()
 end)
 
-addLog("INFO", "EZDay Spy v2 aktif.")
+addLog("INFO", "EZDay Spy v2.1 aktif.")
 refreshCurrentTab()
