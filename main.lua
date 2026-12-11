@@ -1,12 +1,24 @@
--- EZDay Auto Fish v3 | No Mouse Cursor + Controlled Reel + Auto Re-Fish
+-- EZDay Auto Fish v4 | Manual Target Lock + Fallback Scanner
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
-local UserInputService = game:GetService("UserInputService")
 local VirtualUser = game:GetService("VirtualUser")
 local CoreGui = game:GetService("CoreGui")
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+-- ==========================================
+-- CONFIG PATH MANUAL (Isi dari Spy saat bar Reel muncul)
+-- Contoh: "Players.Yooshen2.PlayerGui.FishingGui.ReelFrame.TargetBar"
+-- Kosongkan "" jika ingin pakai deteksi otomatis
+-- ==========================================
+local CONFIG = {
+	TargetZonePath = "", -- Path zona target (bar atas merah / angka 0.4)
+	PointerBarPath = "", -- Path bar/garis penunjuk yang gerak (bar bawah)
+	ReFishBtnPath  = "", -- Path tombol Fish / Cast ulang (opsional)
+	DeadZonePx     = 8,  -- Toleransi jarak tengah sebelum tahan/lepas
+	InvertHold     = false -- Ubah ke true jika arah tahan/lepas terbalik
+}
 
 local function safeParent(gui)
 	if pcall(function() gui.Parent = CoreGui end) then return end
@@ -21,6 +33,8 @@ for _, root in ipairs({CoreGui, PlayerGui}) do
 	pcall(function()
 		local old = root:FindFirstChild("EZDayAutoFishGui")
 		if old then old:Destroy() end
+		local oldTouch = root:FindFirstChild("EZDayFishTouchLayer")
+		if oldTouch then oldTouch:Destroy() end
 	end)
 end
 
@@ -40,6 +54,30 @@ local function stroke(parent, color, thick)
 	return s
 end
 
+local function resolvePath(pathStr)
+	if type(pathStr) ~= "string" or pathStr == "" then
+		return nil
+	end
+	local clean = pathStr:gsub("^game%.", "")
+	local curr = game
+	for seg in string.gmatch(clean, "[^%.]+") do
+		if type(curr) ~= "table" and typeof(curr) ~= "Instance" then
+			return nil
+		end
+		local ok, nextObj = pcall(function()
+			return curr:FindFirstChild(seg) or curr[seg]
+		end)
+		if not ok or not nextObj then
+			return nil
+		end
+		curr = nextObj
+	end
+	if typeof(curr) == "Instance" and curr:IsA("GuiObject") then
+		return curr
+	end
+	return nil
+end
+
 local state = {
 	autoFish = false,
 	antiAfk = true,
@@ -50,7 +88,6 @@ local active = true
 local holdingReel = false
 local idledConn = nil
 
--- Layer sentuh tak terlihat untuk menahan/melepas reel tanpa memunculkan kursor mouse
 local TouchGui = Instance.new("ScreenGui")
 TouchGui.Name = "EZDayFishTouchLayer"
 TouchGui.ResetOnSpawn = false
@@ -72,15 +109,11 @@ local function setReelHold(flag)
 	holdingReel = flag
 	TouchCatcher.Active = flag
 	TouchCatcher.Visible = flag
-	if flag then
+	if firesignal then
 		pcall(function()
-			if firesignal then
+			if flag then
 				firesignal(TouchCatcher.MouseButton1Down)
-			end
-		end)
-	else
-		pcall(function()
-			if firesignal then
+			else
 				firesignal(TouchCatcher.MouseButton1Up)
 				firesignal(TouchCatcher.MouseButton1Click)
 			end
@@ -114,7 +147,7 @@ local function pulseAntiAfk()
 end
 
 -- ==========================================
--- UI PANEL (Simple Minimize + Status)
+-- UI PANEL
 -- ==========================================
 local Gui = Instance.new("ScreenGui")
 Gui.Name = "EZDayAutoFishGui"
@@ -123,7 +156,7 @@ Gui.DisplayOrder = 999999
 Gui.IgnoreGuiInset = true
 safeParent(Gui)
 
-local W, H, MIN_H = 248, 174, 34
+local W, H, MIN_H = 252, 178, 34
 
 local Main = Instance.new("Frame")
 Main.Size = UDim2.new(0, W, 0, H)
@@ -148,7 +181,7 @@ local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -66, 1, 0)
 Title.Position = UDim2.new(0, 10, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "EZDay Auto Fish v3"
+Title.Text = "EZDay Auto Fish v4"
 Title.TextColor3 = Color3.fromRGB(242, 246, 255)
 Title.Font = Enum.Font.GothamBold
 Title.TextSize = 12
@@ -208,7 +241,7 @@ round(AfkBtn, 7)
 table.insert(bodyItems, AfkBtn)
 
 local StatusBox = Instance.new("TextLabel")
-StatusBox.Size = UDim2.new(1, -16, 0, 42)
+StatusBox.Size = UDim2.new(1, -16, 0, 46)
 StatusBox.Position = UDim2.new(0, 8, 0, 118)
 StatusBox.BackgroundColor3 = Color3.fromRGB(11, 13, 18)
 StatusBox.Text = "Status: Standby (OFF)"
@@ -230,7 +263,7 @@ ToggleBtn.MouseButton1Click:Connect(function()
 	if state.autoFish then
 		ToggleBtn.Text = "Auto Fish: ON"
 		ToggleBtn.BackgroundColor3 = Color3.fromRGB(46, 184, 114)
-		setStatus("Aktif: mencari bar Reel / Re-Fish")
+		setStatus("Aktif: cek manual path / auto scan")
 	else
 		setReelHold(false)
 		ToggleBtn.Text = "Auto Fish: OFF"
@@ -255,7 +288,7 @@ MinBtn.MouseButton1Click:Connect(function()
 end)
 
 -- ==========================================
--- DETEKSI BAR REEL & AUTO RE-FISH
+-- TRACKER MANUAL + FALLBACK AUTO
 -- ==========================================
 local function isOwnGui(nameStr)
 	return nameStr == "EZDayAutoFishGui"
@@ -263,55 +296,88 @@ local function isOwnGui(nameStr)
 		or nameStr:match("^EZDaySpy")
 end
 
-local function findReelBars()
-	local cam = workspace.CurrentCamera
-	local vw = cam and cam.ViewportSize.X or 1280
-	local vh = cam and cam.ViewportSize.Y or 720
+local cachedTargetObj = nil
+local cachedPointerObj = nil
+local cachedFishBtn = nil
 
+local function getManualOrAutoPair()
+	-- 1. Cek path manual dulu kalau diisi
+	if CONFIG.TargetZonePath ~= "" and CONFIG.PointerBarPath ~= "" then
+		if not cachedTargetObj or not cachedTargetObj.Parent then
+			cachedTargetObj = resolvePath(CONFIG.TargetZonePath)
+		end
+		if not cachedPointerObj or not cachedPointerObj.Parent then
+			cachedPointerObj = resolvePath(CONFIG.PointerBarPath)
+		end
+		if cachedTargetObj and cachedPointerObj and cachedTargetObj.Visible and cachedPointerObj.Visible then
+			return cachedTargetObj.AbsolutePosition.X + cachedTargetObj.AbsoluteSize.X * 0.5,
+				   cachedPointerObj.AbsolutePosition.X + cachedPointerObj.AbsoluteSize.X * 0.5,
+				   "ManualLock"
+		end
+		return nil, nil, "ManualPathNotVisible"
+	end
+
+	-- 2. Fallback auto cari elemen yang punya teks "Click / Touch Screen to Reel"
 	for _, gui in ipairs(PlayerGui:GetChildren()) do
 		if gui:IsA("ScreenGui") and gui.Enabled and not isOwnGui(gui.Name) then
-			local bars = {}
+			local reelLabel = nil
 			for _, obj in ipairs(gui:GetDescendants()) do
-				if obj:IsA("GuiObject") and obj.Visible then
-					local sx = obj.AbsoluteSize.X
-					local sy = obj.AbsoluteSize.Y
-					local px = obj.AbsolutePosition.X
-					local py = obj.AbsolutePosition.Y
-
-					if sx >= (vw * 0.14) and sy >= 4 and sy <= 70 and py > (vh * 0.35) then
-						table.insert(bars, {
-							x = px,
-							y = py,
-							w = sx,
-							h = sy
-						})
-					end
+				if obj:IsA("TextLabel") and obj.Visible and obj.Text:lower():find("reel") then
+					reelLabel = obj
+					break
 				end
 			end
 
-			if #bars >= 2 then
-				table.sort(bars, function(a, b)
-					if math.abs(a.y - b.y) > 4 then
-						return a.y < b.y
+			if reelLabel and reelLabel.Parent then
+				local container = reelLabel.Parent
+				local candidates = {}
+				for _, child in ipairs(container:GetDescendants()) do
+					if child:IsA("GuiObject") and child.Visible and child ~= reelLabel then
+						local sx = child.AbsoluteSize.X
+						local sy = child.AbsoluteSize.Y
+						if sx >= 6 and sy >= 4 and sy <= 60 then
+							table.insert(candidates, child)
+						end
 					end
-					return a.w > b.w
-				end)
-				return bars[1], bars[2]
+				end
+
+				if #candidates >= 2 then
+					table.sort(candidates, function(a, b)
+						return a.AbsolutePosition.Y < b.AbsolutePosition.Y
+					end)
+					local z = candidates[1]
+					local p = candidates[#candidates]
+					if z ~= p then
+						return z.AbsolutePosition.X + z.AbsoluteSize.X * 0.5,
+							   p.AbsolutePosition.X + p.AbsoluteSize.X * 0.5,
+							   z.Name .. " vs " .. p.Name
+					end
+				end
 			end
 		end
 	end
 
-	return nil, nil
+	return nil, nil, nil
 end
 
 local function findReFishButton()
+	if CONFIG.ReFishBtnPath ~= "" then
+		if not cachedFishBtn or not cachedFishBtn.Parent then
+			cachedFishBtn = resolvePath(CONFIG.ReFishBtnPath)
+		end
+		if cachedFishBtn and cachedFishBtn.Visible then
+			return cachedFishBtn
+		end
+		return nil
+	end
+
 	for _, gui in ipairs(PlayerGui:GetChildren()) do
 		if gui:IsA("ScreenGui") and gui.Enabled and not isOwnGui(gui.Name) then
 			for _, obj in ipairs(gui:GetDescendants()) do
 				if (obj:IsA("TextButton") or obj:IsA("ImageButton")) and obj.Visible then
 					local n = obj.Name:lower()
 					local t = obj:IsA("TextButton") and obj.Text:lower() or ""
-					if n:find("fish") or n:find("cast") or n:find("reel") or t == "fish" or t:find("fish again") or t:find("cast") then
+					if n:find("fish") or n:find("cast") or t == "fish" or t:find("fish again") or t:find("cast") then
 						return obj
 					end
 				end
@@ -327,38 +393,34 @@ local lastReFishAt = 0
 local loopThread = task.spawn(function()
 	while active and Gui.Parent do
 		if state.autoFish then
-			local topBar, bottomBar = findReelBars()
-			if topBar and bottomBar then
+			local targetX, ptrX, modeTag = getManualOrAutoPair()
+			if targetX and ptrX then
 				wasReeling = true
-				local targetCenter = topBar.x + (topBar.w * 0.5)
-				local currentCenter = bottomBar.x + (bottomBar.w * 0.5)
-
-				if currentCenter < targetCenter - 8 then
-					setReelHold(true)
-					setStatus("Reel: Tahan ke kanan")
-				elseif currentCenter > targetCenter + 8 then
-					setReelHold(false)
-					setStatus("Reel: Lepas ke kiri")
-				else
-					setStatus("Reel: Di zona target")
+				local diff = targetX - ptrX
+				local wantHold = (math.abs(diff) > CONFIG.DeadZonePx) and (diff > 0)
+				if CONFIG.InvertHold then
+					wantHold = not wantHold
 				end
+
+				setReelHold(wantHold)
+				setStatus(string.format("Reel [%s]: %s", modeTag, wantHold and "TAHAN" or "LEPAS"))
 				RunService.Heartbeat:Wait()
 			else
 				setReelHold(false)
 				if wasReeling then
 					wasReeling = false
-					setStatus("Reel selesai, jeda re-fish...")
+					setStatus("Selesai reel, tunggu re-fish...")
 					task.wait(1.0)
 				end
 
 				local fishBtn = findReFishButton()
-				if fishBtn and (os.clock() - lastReFishAt) > 2.0 then
+				if fishBtn and (os.clock() - lastReFishAt) > 2.2 then
 					lastReFishAt = os.clock()
 					setStatus("Re-Fish: " .. fishBtn.Name)
 					triggerGuiButton(fishBtn)
 					task.wait(0.8)
 				else
-					setStatus("Menunggu fase reel / tombol Fish")
+					setStatus(modeTag == "ManualPathNotVisible" and "Manual path belum visible" or "Menunggu UI Reel / Fish")
 					task.wait(0.25)
 				end
 			end
