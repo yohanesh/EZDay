@@ -677,4 +677,194 @@ local function doScanRemotes()
 		return
 	end
 
-	local count =
+	local count = 0
+	local containers = {ReplicatedStorage}
+	if LocalPlayer then table.insert(containers, LocalPlayer) end
+
+	for _, c in ipairs(containers) do
+		for _, obj in ipairs(c:GetDescendants()) do
+			if obj:IsA("RemoteEvent") or obj:IsA("RemoteFunction") or obj:IsA("BindableEvent") or obj:IsA("BindableFunction") then
+				if count < state.maxScanPerType then
+					count += 1
+					local path = obj:GetFullName()
+					local fullExpr = path:match("^game%.") and path or ("game." .. path)
+					local methodHint = obj:IsA("RemoteFunction") and "InvokeServer()" or "FireServer()"
+					local detail = string.format(
+						"Class: %s\nName: %s\nPath: %s\nSample Call:\n%s:%s",
+						obj.ClassName,
+						obj.Name,
+						path,
+						fullExpr,
+						methodHint
+					)
+					pushLog("REMOTE", obj.Name .. " [" .. obj.ClassName .. "]", detail)
+				end
+			end
+		end
+	end
+
+	pushLog("SYS", "Scan Remotes Selesai", "Tercatat " .. tostring(count) .. " remote ke logs.")
+	refreshLogsUI()
+end
+
+local function doScanAll()
+	if not state.spyEnabled then
+		pushLog("SYS", "Spy OFF", "Nyalakan Spy ON di Controller terlebih dahulu.")
+		refreshLogsUI()
+		return
+	end
+	doScanUI()
+	doScanRemotes()
+end
+
+-- ==========================================
+-- 4. CONTROLLER WINDOW
+-- ==========================================
+local CtrlGui = Instance.new("ScreenGui")
+CtrlGui.Name = "EZDaySpyController"
+CtrlGui.ResetOnSpawn = false
+CtrlGui.DisplayOrder = 1000000
+CtrlGui.IgnoreGuiInset = true
+safeParent(CtrlGui)
+
+local Ctrl = Instance.new("Frame")
+Ctrl.Size = UDim2.new(0, 236, 0, 242)
+Ctrl.Position = UDim2.new(0.04, 0, 0.16, 0)
+Ctrl.BackgroundColor3 = Color3.fromRGB(15, 17, 23)
+Ctrl.BorderSizePixel = 0
+Ctrl.Active = true
+Ctrl.Draggable = true
+Ctrl.Parent = CtrlGui
+round(Ctrl, 10)
+stroke(Ctrl, Color3.fromRGB(48, 56, 76), 1.2)
+
+local CHeader = Instance.new("Frame")
+CHeader.Size = UDim2.new(1, 0, 0, 34)
+CHeader.BackgroundColor3 = Color3.fromRGB(22, 26, 36)
+CHeader.BorderSizePixel = 0
+CHeader.Parent = Ctrl
+round(CHeader, 10)
+
+local CTitle = Instance.new("TextLabel")
+CTitle.Size = UDim2.new(1, -68, 1, 0)
+CTitle.Position = UDim2.new(0, 10, 0, 0)
+CTitle.BackgroundTransparency = 1
+CTitle.Text = "Spy Controller"
+CTitle.TextColor3 = Color3.fromRGB(242, 246, 255)
+CTitle.Font = Enum.Font.GothamBold
+CTitle.TextSize = 12
+CTitle.TextXAlignment = Enum.TextXAlignment.Left
+CTitle.Parent = CHeader
+
+local CMinBtn = Instance.new("TextButton")
+CMinBtn.Size = UDim2.new(0, 24, 0, 24)
+CMinBtn.Position = UDim2.new(1, -56, 0.5, -12)
+CMinBtn.BackgroundColor3 = Color3.fromRGB(45, 52, 70)
+CMinBtn.Text = "-"
+CMinBtn.TextColor3 = Color3.fromRGB(235, 240, 252)
+CMinBtn.Font = Enum.Font.GothamBold
+CMinBtn.TextSize = 14
+CMinBtn.AutoButtonColor = false
+CMinBtn.Parent = CHeader
+round(CMinBtn, 6)
+
+local CExit = Instance.new("TextButton")
+CExit.Size = UDim2.new(0, 24, 0, 24)
+CExit.Position = UDim2.new(1, -28, 0.5, -12)
+CExit.BackgroundColor3 = Color3.fromRGB(185, 55, 65)
+CExit.Text = "X"
+CExit.TextColor3 = Color3.fromRGB(255, 255, 255)
+CExit.Font = Enum.Font.GothamBold
+CExit.TextSize = 11
+CExit.AutoButtonColor = false
+CExit.Parent = CHeader
+round(CExit, 6)
+
+local function makeCtrlBtn(text, yPos, bgColor, onClick)
+	local b = Instance.new("TextButton")
+	b.Size = UDim2.new(1, -16, 0, 28)
+	b.Position = UDim2.new(0, 8, 0, yPos)
+	b.BackgroundColor3 = bgColor
+	b.Text = text
+	b.TextColor3 = Color3.fromRGB(255, 255, 255)
+	b.Font = Enum.Font.GothamBold
+	b.TextSize = 11
+	b.AutoButtonColor = false
+	b.Parent = Ctrl
+	round(b, 7)
+	b.MouseButton1Click:Connect(onClick)
+	return b
+end
+
+local SpyToggleBtn = makeCtrlBtn("Spy: OFF (Idle)", 42, Color3.fromRGB(68, 74, 92), function() end)
+SpyToggleBtn.MouseButton1Click:Connect(function()
+	state.spyEnabled = not state.spyEnabled
+	if state.spyEnabled then
+		SpyToggleBtn.Text = "Spy: ON (Active)"
+		SpyToggleBtn.BackgroundColor3 = Color3.fromRGB(46, 184, 114)
+		pushLog("SYS", "Spy Diaktifkan", "Siap scan UI / Remotes atau tangkap activity.")
+	else
+		SpyToggleBtn.Text = "Spy: OFF (Idle)"
+		SpyToggleBtn.BackgroundColor3 = Color3.fromRGB(68, 74, 92)
+		pushLog("SYS", "Spy Dimatikan", "Mode idle, tidak melakukan scan/log otomatis.")
+	end
+	refreshLogsUI()
+end)
+
+makeCtrlBtn("Scan UI", 76, Color3.fromRGB(36, 98, 186), doScanUI)
+makeCtrlBtn("Scan Remotes", 110, Color3.fromRGB(36, 98, 186), doScanRemotes)
+makeCtrlBtn("Scan All (UI + Remotes)", 144, Color3.fromRGB(78, 64, 188), doScanAll)
+
+local ChatToggleBtn = makeCtrlBtn("Skip Chat: ON", 178, Color3.fromRGB(28, 34, 48), function() end)
+ChatToggleBtn.MouseButton1Click:Connect(function()
+	state.skipChat = not state.skipChat
+	ChatToggleBtn.Text = state.skipChat and "Skip Chat: ON" or "Skip Chat: OFF"
+	ChatToggleBtn.BackgroundColor3 = state.skipChat and Color3.fromRGB(28, 34, 48) or Color3.fromRGB(140, 82, 32)
+end)
+
+ViewerToggleBtn = makeCtrlBtn("Log Window: Shown", 210, Color3.fromRGB(28, 34, 48), function() end)
+ViewerToggleBtn.Size = UDim2.new(1, -16, 0, 24)
+ViewerToggleBtn.MouseButton1Click:Connect(function()
+	viewerVisible = not viewerVisible
+	Viewer.Visible = viewerVisible
+	if ViewerFloatIcon then ViewerFloatIcon.Visible = not viewerVisible end
+	ViewerToggleBtn.Text = viewerVisible and "Log Window: Shown" or "Log Window: Hidden"
+end)
+Ctrl.Size = UDim2.new(0, 236, 0, 242)
+
+CtrlFloatIcon = makeFloatingIcon(18, 110, "spy", Color3.fromRGB(46, 184, 114), function()
+	CtrlGui.Enabled = true
+	Ctrl.Visible = true
+end)
+
+ViewerFloatIcon = makeFloatingIcon(18, 164, "log", Color3.fromRGB(56, 120, 220), function()
+	ViewerGui.Enabled = true
+	viewerVisible = true
+	Viewer.Visible = true
+	ViewerToggleBtn.Text = "Log Window: Shown"
+end)
+
+PopupFloatIcon = makeFloatingIcon(18, 218, "gear", Color3.fromRGB(165, 115, 245), function()
+	if popupVisible then
+		PopupGui.Enabled = true
+		PopupFrame.Visible = true
+	end
+end)
+
+CMinBtn.MouseButton1Click:Connect(function()
+	Ctrl.Visible = false
+	if CtrlFloatIcon then CtrlFloatIcon.Visible = true end
+end)
+
+CExit.MouseButton1Click:Connect(function()
+	state.spyEnabled = false
+	pcall(function()
+		if logServiceConn then logServiceConn:Disconnect() end
+	end)
+	CtrlGui:Destroy()
+	ViewerGui:Destroy()
+	PopupGui:Destroy()
+	MinIconGui:Destroy()
+end)
+
+refreshLogsUI()
