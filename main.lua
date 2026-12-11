@@ -1,4 +1,4 @@
--- EZDay Spy v3.1 | Controller + Viewer + Detail Popup + Floating Minimize Icons
+-- EZDay Spy v3.2 | Safe Load + Controller + Viewer + Detail Popup + Floating Icons
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local LogService = game:GetService("LogService")
@@ -42,124 +42,76 @@ local function stroke(parent, color, thick)
 	return s
 end
 
--- Helper bikin ikon buatan sendiri (Gear / Spy Lens / Log Doc)
-local function buildCustomIcon(parent, kind)
-	-- Coba buat EditableImage kalau runtime mendukung (gambar piksel murni tanpa asset eksternal)
-	local okEditable = false
-	pcall(function()
-		if Instance.new("EditableImage") then
-			okEditable = true
-		end
-	end)
+-- Ikon bawaan murni UI native (spy lens / log lines / gear ring)
+local function buildNativeIcon(parent, kind)
+	local holder = Instance.new("Frame")
+	holder.Size = UDim2.new(1, 0, 1, 0)
+	holder.BackgroundTransparency = 1
+	holder.Parent = parent
 
-	local iconHolder = Instance.new("Frame")
-	iconHolder.Size = UDim2.new(1, 0, 1, 0)
-	iconHolder.BackgroundTransparency = 1
-	iconHolder.Parent = parent
+	if kind == "spy" then
+		local ring = Instance.new("Frame")
+		ring.Size = UDim2.new(0, 16, 0, 16)
+		ring.Position = UDim2.new(0, 8, 0, 8)
+		ring.BackgroundTransparency = 1
+		ring.Parent = holder
+		round(ring, 8)
+		stroke(ring, Color3.fromRGB(70, 220, 145), 2.2)
 
-	if okEditable then
-		local okDraw = pcall(function()
-			local sz = 32
-			local img = Instance.new("EditableImage")
-			img.Size = Vector2.new(sz, sz)
+		local pupil = Instance.new("Frame")
+		pupil.Size = UDim2.new(0, 6, 0, 6)
+		pupil.Position = UDim2.new(0.5, -3, 0.5, -3)
+		pupil.BackgroundColor3 = Color3.fromRGB(250, 210, 65)
+		pupil.BorderSizePixel = 0
+		pupil.Parent = ring
+		round(pupil, 3)
 
-			local function setPx(x, y, r, g, b, a)
-				if x >= 0 and x < sz and y >= 0 and y < sz then
-					img:WritePixels(Vector2.new(x, y), Vector2.new(1, 1), {r, g, b, a or 1})
-				end
-			end
+		local handle = Instance.new("Frame")
+		handle.Size = UDim2.new(0, 8, 0, 3)
+		handle.Position = UDim2.new(0, 22, 0, 24)
+		handle.Rotation = 45
+		handle.BackgroundColor3 = Color3.fromRGB(235, 242, 255)
+		handle.BorderSizePixel = 0
+		handle.Parent = holder
+		round(handle, 2)
+	elseif kind == "gear" then
+		local outer = Instance.new("Frame")
+		outer.Size = UDim2.new(0, 18, 0, 18)
+		outer.Position = UDim2.new(0.5, -9, 0.5, -9)
+		outer.BackgroundTransparency = 1
+		outer.Parent = holder
+		round(outer, 9)
+		stroke(outer, Color3.fromRGB(165, 130, 250), 2.4)
 
-			local function drawCircleOutline(cx, cy, rad, r, g, b)
-				for deg = 0, 359 do
-					local radAng = math.rad(deg)
-					local px = math.floor(cx + math.cos(radAng) * rad + 0.5)
-					local py = math.floor(cy + math.sin(radAng) * rad + 0.5)
-					setPx(px, py, r, g, b, 1)
-				end
-			end
+		local inner = Instance.new("Frame")
+		inner.Size = UDim2.new(0, 6, 0, 6)
+		inner.Position = UDim2.new(0.5, -3, 0.5, -3)
+		inner.BackgroundColor3 = Color3.fromRGB(95, 175, 255)
+		inner.BorderSizePixel = 0
+		inner.Parent = holder
+		round(inner, 3)
+	else
+		local doc = Instance.new("Frame")
+		doc.Size = UDim2.new(0, 18, 0, 22)
+		doc.Position = UDim2.new(0.5, -9, 0.5, -11)
+		doc.BackgroundColor3 = Color3.fromRGB(28, 34, 48)
+		doc.BorderSizePixel = 0
+		doc.Parent = holder
+		round(doc, 3)
+		stroke(doc, Color3.fromRGB(115, 195, 255), 1.5)
 
-			local function drawFilledCircle(cx, cy, rad, r, g, b)
-				for y = math.floor(cy - rad), math.ceil(cy + rad) do
-					for x = math.floor(cx - rad), math.ceil(cx + rad) do
-						local dx = x - cx
-						local dy = y - cy
-						if (dx * dx + dy * dy) <= (rad * rad) then
-							setPx(x, y, r, g, b, 1)
-						end
-					end
-				end
-			end
-
-			if kind == "gear" then
-				-- Ikon Gear (Setting)
-				drawCircleOutline(16, 16, 8, 0.92, 0.95, 1)
-				drawCircleOutline(16, 16, 7, 0.92, 0.95, 1)
-				drawFilledCircle(16, 16, 3.2, 0.36, 0.75, 0.98)
-				for i = 0, 7 do
-					local ang = math.rad(i * 45)
-					local tx = math.floor(16 + math.cos(ang) * 10.5 + 0.5)
-					local ty = math.floor(16 + math.sin(ang) * 10.5 + 0.5)
-					drawFilledCircle(tx, ty, 2.2, 0.92, 0.95, 1)
-				end
-			elseif kind == "spy" then
-				-- Ikon Spy (Kaca pembesar / lensa pengintai)
-				drawCircleOutline(14, 14, 7.5, 0.35, 0.88, 0.65)
-				drawCircleOutline(14, 14, 6.5, 0.35, 0.88, 0.65)
-				drawFilledCircle(14, 14, 2.5, 0.95, 0.82, 0.25)
-				for step = 0, 9 do
-					local hx = math.floor(19.5 + step * 0.85)
-					local hy = math.floor(19.5 + step * 0.85)
-					drawFilledCircle(hx, hy, 2.1, 0.92, 0.95, 1)
-				end
-			else
-				-- Ikon Log (Dokumen / garis catatan)
-				for y = 6, 26 do
-					for x = 8, 24 do
-						if x == 8 or x == 24 or y == 6 or y == 26 then
-							setPx(x, y, 0.92, 0.95, 1, 1)
-						end
-					end
-				end
-				for rowY = 11, 21, 5 do
-					for x = 11, 21 do
-						setPx(x, rowY, 0.45, 0.78, 0.98, 1)
-					end
-				end
-			end
-
-			local imgLbl = Instance.new("ImageLabel")
-			imgLbl.Size = UDim2.new(0, 26, 0, 26)
-			imgLbl.Position = UDim2.new(0.5, -13, 0.5, -13)
-			imgLbl.BackgroundTransparency = 1
-			imgLbl.ImageContent = Content.fromObject(img)
-			imgLbl.Parent = iconHolder
-		end)
-
-		if okDraw then
-			return iconHolder
+		for idx, yOff in ipairs({5, 10, 15}) do
+			local line = Instance.new("Frame")
+			line.Size = UDim2.new(0, (idx == 3) and 7 or 10, 0, 2)
+			line.Position = UDim2.new(0, 4, 0, yOff)
+			line.BackgroundColor3 = Color3.fromRGB(220, 232, 252)
+			line.BorderSizePixel = 0
+			line.Parent = doc
+			round(line, 1)
 		end
 	end
 
-	-- Fallback visual geometris kalau EditableImage tidak tersedia
-	local badge = Instance.new("Frame")
-	badge.Size = UDim2.new(0, 20, 0, 20)
-	badge.Position = UDim2.new(0.5, -10, 0.5, -10)
-	badge.BackgroundColor3 = (kind == "spy") and Color3.fromRGB(46, 184, 114)
-		or (kind == "gear") and Color3.fromRGB(56, 120, 220)
-		or Color3.fromRGB(145, 110, 235)
-	badge.BorderSizePixel = 0
-	badge.Parent = iconHolder
-	round(badge, (kind == "spy") and 10 or 5)
-
-	local core = Instance.new("Frame")
-	core.Size = UDim2.new(0, 8, 0, 8)
-	core.Position = UDim2.new(0.5, -4, 0.5, -4)
-	core.BackgroundColor3 = Color3.fromRGB(16, 18, 24)
-	core.BorderSizePixel = 0
-	core.Parent = badge
-	round(core, 4)
-
-	return iconHolder
+	return holder
 end
 
 -- State utama
@@ -175,7 +127,6 @@ local MAX_LOGS = 400
 local viewerVisible = true
 local popupVisible = false
 
--- Helper format nilai Lua untuk detail remote / log
 local function formatValue(val, indent)
 	indent = indent or 0
 	local pad = string.rep("    ", indent)
@@ -244,40 +195,41 @@ local function getAllLogsText()
 	return table.concat(out, "\n\n---\n\n")
 end
 
--- Tangkap console output jika Spy aktif
-local logServiceConn = LogService.MessageOut:Connect(function(message, msgType)
-	if not state.spyEnabled then return end
-	local cat = "CONSOLE"
-	if msgType == Enum.MessageType.MessageWarning then
-		cat = "WARN"
-	elseif msgType == Enum.MessageType.MessageError then
-		cat = "ERR"
-	end
-	pushLog(cat, message, string.format("Type: %s\nMessage: %s", tostring(msgType.Name), tostring(message)))
+local logServiceConn = nil
+pcall(function()
+	logServiceConn = LogService.MessageOut:Connect(function(message, msgType)
+		if not state.spyEnabled then return end
+		local cat = "CONSOLE"
+		if msgType == Enum.MessageType.MessageWarning then
+			cat = "WARN"
+		elseif msgType == Enum.MessageType.MessageError then
+			cat = "ERR"
+		end
+		pushLog(cat, message, string.format("Type: %s\nMessage: %s", tostring(msgType.Name), tostring(message)))
+	end)
 end)
 
--- Hook namecall RemoteEvent / RemoteFunction saat Spy aktif
 local hooked = false
-local function setupRemoteHook()
-	if hooked or not hookmetamethod then return end
-	hooked = true
-	local oldNamecall
-	oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
-		local method = getnamecallmethod()
-		if state.spyEnabled and typeof(self) == "Instance" and (method == "FireServer" or method == "InvokeServer") then
-			if self:IsA("RemoteEvent") or self:IsA("RemoteFunction") then
-				local args = {...}
-				local snippet = buildRemoteCallSnippet(self, method, args)
-				pushLog("REMOTE", self.Name .. ":" .. method, snippet)
+pcall(function()
+	if not hooked and hookmetamethod and getnamecallmethod then
+		hooked = true
+		local oldNamecall
+		oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+			local method = getnamecallmethod()
+			if state.spyEnabled and typeof(self) == "Instance" and (method == "FireServer" or method == "InvokeServer") then
+				if self:IsA("RemoteEvent") or self:IsA("RemoteFunction") then
+					local args = {...}
+					local snippet = buildRemoteCallSnippet(self, method, args)
+					pushLog("REMOTE", self.Name .. ":" .. method, snippet)
+				end
 			end
-		end
-		return oldNamecall(self, ...)
-	end)
-end
-pcall(setupRemoteHook)
+			return oldNamecall(self, ...)
+		end)
+	end
+end)
 
 -- ==========================================
--- FLOATING MINIMIZE ICONS GUI (Ala Delta)
+-- FLOATING MINIMIZE ICONS GUI
 -- ==========================================
 local MinIconGui = Instance.new("ScreenGui")
 MinIconGui.Name = "EZDaySpyMinIcons"
@@ -300,19 +252,16 @@ local function makeFloatingIcon(xPos, yPos, kind, accentColor, onRestore)
 	round(iconBtn, 12)
 	stroke(iconBtn, accentColor, 1.6)
 
-	buildCustomIcon(iconBtn, kind)
+	pcall(function()
+		buildNativeIcon(iconBtn, kind)
+	end)
 
-	local dragMoved = false
 	local startPos = iconBtn.Position
 	iconBtn.MouseButton1Down:Connect(function()
-		dragMoved = false
 		startPos = iconBtn.Position
 	end)
 	iconBtn.MouseButton1Click:Connect(function()
-		if (iconBtn.Position - startPos).Magnitude > 6 then
-			dragMoved = true
-		end
-		if not dragMoved then
+		if (iconBtn.Position - startPos).Magnitude <= 6 then
 			iconBtn.Visible = false
 			onRestore()
 		end
@@ -382,7 +331,7 @@ local PopupMinBtn = Instance.new("TextButton")
 PopupMinBtn.Size = UDim2.new(0, 24, 0, 24)
 PopupMinBtn.Position = UDim2.new(1, -58, 0.5, -12)
 PopupMinBtn.BackgroundColor3 = Color3.fromRGB(45, 52, 70)
-PopupMinBtn.Text = "−"
+PopupMinBtn.Text = "-"
 PopupMinBtn.TextColor3 = Color3.fromRGB(235, 240, 252)
 PopupMinBtn.Font = Enum.Font.GothamBold
 PopupMinBtn.TextSize = 14
@@ -536,7 +485,7 @@ local VMinBtn = Instance.new("TextButton")
 VMinBtn.Size = UDim2.new(0, 24, 0, 22)
 VMinBtn.Position = UDim2.new(1, -40, 0.5, -11)
 VMinBtn.BackgroundColor3 = Color3.fromRGB(45, 52, 70)
-VMinBtn.Text = "−"
+VMinBtn.Text = "-"
 VMinBtn.TextColor3 = Color3.fromRGB(235, 240, 252)
 VMinBtn.Font = Enum.Font.GothamBold
 VMinBtn.TextSize = 13
@@ -619,4 +568,273 @@ CopyAllBtn.MouseButton1Click:Connect(function()
 	end)
 end)
 
-ClearBtn.MouseButton1Click
+ClearBtn.MouseButton1Click:Connect(function()
+	table.clear(logs)
+	refreshLogsUI()
+end)
+
+local ViewerToggleBtn
+
+VMinBtn.MouseButton1Click:Connect(function()
+	viewerVisible = false
+	Viewer.Visible = false
+	if ViewerFloatIcon then ViewerFloatIcon.Visible = true end
+	if ViewerToggleBtn then ViewerToggleBtn.Text = "Log Window: Hidden" end
+end)
+
+-- ==========================================
+-- 3. SCAN FUNCTIONS
+-- ==========================================
+local function isChatName(n)
+	local low = n:lower()
+	return low:find("chat") or low:find("bubble") or low:find("textchat") or low:find("experiencechat")
+end
+
+local function doScanUI()
+	if not state.spyEnabled then
+		pushLog("SYS", "Spy OFF", "Nyalakan Spy ON di Controller terlebih dahulu.")
+		refreshLogsUI()
+		return
+	end
+
+	local count = 0
+	local roots = {}
+	if PlayerGui then table.insert(roots, PlayerGui) end
+	table.insert(roots, CoreGui)
+
+	for _, root in ipairs(roots) do
+		for _, gui in ipairs(root:GetChildren()) do
+			if gui:IsA("ScreenGui") and not gui.Name:match("^EZDaySpy") then
+				if not (state.skipChat and isChatName(gui.Name)) then
+					if state.includeHidden or gui.Enabled then
+						for _, obj in ipairs(gui:GetDescendants()) do
+							if obj:IsA("GuiObject") and (state.includeHidden or obj.Visible) then
+								if not (state.skipChat and isChatName(obj.Name)) then
+									if count < state.maxScanPerType then
+										count += 1
+										local extraText = ""
+										if obj:IsA("TextLabel") or obj:IsA("TextButton") or obj:IsA("TextBox") then
+											extraText = "\nText: " .. tostring(obj.Text)
+										end
+										local detail = string.format(
+											"Class: %s\nName: %s\nPath: %s\nVisible: %s\nPosition: (%d, %d)\nSize: (%d, %d)%s",
+											obj.ClassName,
+											obj.Name,
+											obj:GetFullName(),
+											tostring(obj.Visible),
+											math.floor(obj.AbsolutePosition.X),
+											math.floor(obj.AbsolutePosition.Y),
+											math.floor(obj.AbsoluteSize.X),
+											math.floor(obj.AbsoluteSize.Y),
+											extraText
+										)
+										pushLog("UI", obj.Name .. " [" .. obj.ClassName .. "]", detail)
+									end
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+
+	pushLog("SYS", "Scan UI Selesai", "Tercatat " .. tostring(count) .. " item UI ke logs.")
+	refreshLogsUI()
+end
+
+local function doScanRemotes()
+	if not state.spyEnabled then
+		pushLog("SYS", "Spy OFF", "Nyalakan Spy ON di Controller terlebih dahulu.")
+		refreshLogsUI()
+		return
+	end
+
+	local count = 0
+	local containers = {ReplicatedStorage}
+	if LocalPlayer then table.insert(containers, LocalPlayer) end
+
+	for _, c in ipairs(containers) do
+		for _, obj in ipairs(c:GetDescendants()) do
+			if obj:IsA("RemoteEvent") or obj:IsA("RemoteFunction") or obj:IsA("BindableEvent") or obj:IsA("BindableFunction") then
+				if count < state.maxScanPerType then
+					count += 1
+					local path = obj:GetFullName()
+					local fullExpr = path:match("^game%.") and path or ("game." .. path)
+					local methodHint = obj:IsA("RemoteFunction") and "InvokeServer()" or "FireServer()"
+					local detail = string.format(
+						"Class: %s\nName: %s\nPath: %s\nSample Call:\n%s:%s",
+						obj.ClassName,
+						obj.Name,
+						path,
+						fullExpr,
+						methodHint
+					)
+					pushLog("REMOTE", obj.Name .. " [" .. obj.ClassName .. "]", detail)
+				end
+			end
+		end
+	end
+
+	pushLog("SYS", "Scan Remotes Selesai", "Tercatat " .. tostring(count) .. " remote ke logs.")
+	refreshLogsUI()
+end
+
+local function doScanAll()
+	if not state.spyEnabled then
+		pushLog("SYS", "Spy OFF", "Nyalakan Spy ON di Controller terlebih dahulu.")
+		refreshLogsUI()
+		return
+	end
+	doScanUI()
+	doScanRemotes()
+end
+
+-- ==========================================
+-- 4. CONTROLLER WINDOW
+-- ==========================================
+local CtrlGui = Instance.new("ScreenGui")
+CtrlGui.Name = "EZDaySpyController"
+CtrlGui.ResetOnSpawn = false
+CtrlGui.DisplayOrder = 1000000
+CtrlGui.IgnoreGuiInset = true
+safeParent(CtrlGui)
+
+local Ctrl = Instance.new("Frame")
+Ctrl.Size = UDim2.new(0, 236, 0, 242)
+Ctrl.Position = UDim2.new(0.04, 0, 0.16, 0)
+Ctrl.BackgroundColor3 = Color3.fromRGB(15, 17, 23)
+Ctrl.BorderSizePixel = 0
+Ctrl.Active = true
+Ctrl.Draggable = true
+Ctrl.Parent = CtrlGui
+round(Ctrl, 10)
+stroke(Ctrl, Color3.fromRGB(48, 56, 76), 1.2)
+
+local CHeader = Instance.new("Frame")
+CHeader.Size = UDim2.new(1, 0, 0, 34)
+CHeader.BackgroundColor3 = Color3.fromRGB(22, 26, 36)
+CHeader.BorderSizePixel = 0
+CHeader.Parent = Ctrl
+round(CHeader, 10)
+
+local CTitle = Instance.new("TextLabel")
+CTitle.Size = UDim2.new(1, -68, 1, 0)
+CTitle.Position = UDim2.new(0, 10, 0, 0)
+CTitle.BackgroundTransparency = 1
+CTitle.Text = "Spy Controller"
+CTitle.TextColor3 = Color3.fromRGB(242, 246, 255)
+CTitle.Font = Enum.Font.GothamBold
+CTitle.TextSize = 12
+CTitle.TextXAlignment = Enum.TextXAlignment.Left
+CTitle.Parent = CHeader
+
+local CMinBtn = Instance.new("TextButton")
+CMinBtn.Size = UDim2.new(0, 24, 0, 24)
+CMinBtn.Position = UDim2.new(1, -56, 0.5, -12)
+CMinBtn.BackgroundColor3 = Color3.fromRGB(45, 52, 70)
+CMinBtn.Text = "-"
+CMinBtn.TextColor3 = Color3.fromRGB(235, 240, 252)
+CMinBtn.Font = Enum.Font.GothamBold
+CMinBtn.TextSize = 14
+CMinBtn.AutoButtonColor = false
+CMinBtn.Parent = CHeader
+round(CMinBtn, 6)
+
+local CExit = Instance.new("TextButton")
+CExit.Size = UDim2.new(0, 24, 0, 24)
+CExit.Position = UDim2.new(1, -28, 0.5, -12)
+CExit.BackgroundColor3 = Color3.fromRGB(185, 55, 65)
+CExit.Text = "X"
+CExit.TextColor3 = Color3.fromRGB(255, 255, 255)
+CExit.Font = Enum.Font.GothamBold
+CExit.TextSize = 11
+CExit.AutoButtonColor = false
+CExit.Parent = CHeader
+round(CExit, 6)
+
+local function makeCtrlBtn(text, yPos, bgColor, onClick)
+	local b = Instance.new("TextButton")
+	b.Size = UDim2.new(1, -16, 0, 28)
+	b.Position = UDim2.new(0, 8, 0, yPos)
+	b.BackgroundColor3 = bgColor
+	b.Text = text
+	b.TextColor3 = Color3.fromRGB(255, 255, 255)
+	b.Font = Enum.Font.GothamBold
+	b.TextSize = 11
+	b.AutoButtonColor = false
+	b.Parent = Ctrl
+	round(b, 7)
+	b.MouseButton1Click:Connect(onClick)
+	return b
+end
+
+local SpyToggleBtn = makeCtrlBtn("Spy: OFF (Idle)", 42, Color3.fromRGB(68, 74, 92), function() end)
+SpyToggleBtn.MouseButton1Click:Connect(function()
+	state.spyEnabled = not state.spyEnabled
+	if state.spyEnabled then
+		SpyToggleBtn.Text = "Spy: ON (Active)"
+		SpyToggleBtn.BackgroundColor3 = Color3.fromRGB(46, 184, 114)
+		pushLog("SYS", "Spy Diaktifkan", "Siap scan UI / Remotes atau tangkap activity.")
+	else
+		SpyToggleBtn.Text = "Spy: OFF (Idle)"
+		SpyToggleBtn.BackgroundColor3 = Color3.fromRGB(68, 74, 92)
+		pushLog("SYS", "Spy Dimatikan", "Mode idle, tidak melakukan scan/log otomatis.")
+	end
+	refreshLogsUI()
+end)
+
+makeCtrlBtn("Scan UI", 76, Color3.fromRGB(36, 98, 186), doScanUI)
+makeCtrlBtn("Scan Remotes", 110, Color3.fromRGB(36, 98, 186), doScanRemotes)
+makeCtrlBtn("Scan All (UI + Remotes)", 144, Color3.fromRGB(78, 64, 188), doScanAll)
+
+local ChatToggleBtn = makeCtrlBtn("Skip Chat: ON", 178, Color3.fromRGB(28, 34, 48), function() end)
+ChatToggleBtn.MouseButton1Click:Connect(function()
+	state.skipChat = not state.skipChat
+	ChatToggleBtn.Text = state.skipChat and "Skip Chat: ON" or "Skip Chat: OFF"
+	ChatToggleBtn.BackgroundColor3 = state.skipChat and Color3.fromRGB(28, 34, 48) or Color3.fromRGB(140, 82, 32)
+end)
+
+ViewerToggleBtn = makeCtrlBtn("Log Window: Shown", 210, Color3.fromRGB(28, 34, 48), function() end)
+ViewerToggleBtn.Size = UDim2.new(1, -16, 0, 24)
+ViewerToggleBtn.MouseButton1Click:Connect(function()
+	viewerVisible = not viewerVisible
+	Viewer.Visible = viewerVisible
+	if ViewerFloatIcon then ViewerFloatIcon.Visible = not viewerVisible end
+	ViewerToggleBtn.Text = viewerVisible and "Log Window: Shown" or "Log Window: Hidden"
+end)
+Ctrl.Size = UDim2.new(0, 236, 0, 242)
+
+CtrlFloatIcon = makeFloatingIcon(18, 110, "spy", Color3.fromRGB(46, 184, 114), function()
+	Ctrl.Visible = true
+end)
+
+ViewerFloatIcon = makeFloatingIcon(18, 164, "log", Color3.fromRGB(56, 120, 220), function()
+	viewerVisible = true
+	Viewer.Visible = true
+	ViewerToggleBtn.Text = "Log Window: Shown"
+end)
+
+PopupFloatIcon = makeFloatingIcon(18, 218, "gear", Color3.fromRGB(165, 115, 245), function()
+	if popupVisible then
+		PopupFrame.Visible = true
+	end
+end)
+
+CMinBtn.MouseButton1Click:Connect(function()
+	Ctrl.Visible = false
+	if CtrlFloatIcon then CtrlFloatIcon.Visible = true end
+end)
+
+CExit.MouseButton1Click:Connect(function()
+	state.spyEnabled = false
+	pcall(function()
+		if logServiceConn then logServiceConn:Disconnect() end
+	end)
+	CtrlGui:Destroy()
+	ViewerGui:Destroy()
+	PopupGui:Destroy()
+	MinIconGui:Destroy()
+end)
+
+refreshLogsUI()
